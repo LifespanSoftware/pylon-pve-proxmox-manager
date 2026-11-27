@@ -126,6 +126,9 @@ head -c 3000000 /dev/urandom
 	if left, _ := os.ReadDir(filepath.Join(dir, "dump")); len(left) != 0 {
 		t.Errorf("staging dir not cleaned: %v", left)
 	}
+	if left, _ := os.ReadDir(filepath.Join(dir, "restores-in-progress")); len(left) != 0 {
+		t.Errorf("restore records not cleared after restores finished: %v", left)
+	}
 }
 
 // When vzdump fails, the guest's error should carry vzdump's own message, not

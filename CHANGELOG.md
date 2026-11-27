@@ -9,6 +9,26 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-27
+
+### Added
+
+- Schedule builder for backup jobs: daily at a chosen time, weekly on chosen
+  days, monthly on a chosen day, every 2–12 hours from a start time, hourly
+  at a chosen minute, custom cron, or manual only. It shows the next three
+  run times in the node's time zone, and existing jobs open with their current
+  schedule filled in. Job cards describe the schedule in words, e.g.
+  "Mon, Wed, Fri at 01:45".
+
+### Changed
+
+- Restores stage the downloaded archive under a Pylon-only name
+  (`…-pylon-restore-<id>.vma.zst`) and record it while the restore runs. If
+  Pylon is stopped mid-restore, the leftover file is deleted the next time
+  Pylon starts. Only files carrying that marker are ever deleted, so your own
+  vzdump backups in the same folder are never touched. Leftovers in Pylon's
+  vzdump temp folder are cleared at start-up too.
+
 ## [0.2.2] - 2026-11-27
 
 ### Fixed
@@ -132,7 +152,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...v0.2.0

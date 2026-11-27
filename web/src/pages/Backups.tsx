@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
 import { api, Backup, Job, Manifest, OptionSpec, Run, Target, VzdumpOption } from '../api'
+import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
 import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
 
@@ -89,7 +90,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
                   <div className="icon-tile"><CloudUpload size={16} /></div>
                   <div style={{ minWidth: 0 }}>
                     <h2 className="ellipsis">{j.name}</h2>
-                    <div className="small muted">{scheduleText(j.schedule)} → {tname(j.targetId)}</div>
+                    <div className="small muted">{describeSchedule(j.schedule)} → {tname(j.targetId)}</div>
                   </div>
                   <div className="spacer" />
                   {!j.enabled ? <span className="badge">Disabled</span> : lr ? <RunBadge status={lr.status} /> : <span className="badge">Never run</span>}
@@ -131,17 +132,6 @@ function JobsTab({ go }: { go: (to: string) => void }) {
   )
 }
 
-const SCHEDULES = [
-  { value: '30 2 * * *', label: 'Daily at 02:30' },
-  { value: '0 */6 * * *', label: 'Every 6 hours' },
-  { value: '0 * * * *', label: 'Hourly' },
-  { value: '0 3 * * 0', label: 'Weekly (Sunday 03:00)' },
-  { value: '0 4 1 * *', label: 'Monthly (1st, 04:00)' },
-  { value: '', label: 'Manual only' },
-]
-function scheduleText(s: string) {
-  return SCHEDULES.find((x) => x.value === s)?.label || (s ? `cron ${s}` : 'Manual only')
-}
 function retentionText(r: Job['retention']) {
   const p = [r.keepLast && `${r.keepLast} last`, r.keepDaily && `${r.keepDaily}d`, r.keepWeekly && `${r.keepWeekly}w`, r.keepMonthly && `${r.keepMonthly}m`, r.keepYearly && `${r.keepYearly}y`].filter(Boolean)
   return p.length ? 'keep ' + p.join(' · ') : 'keep all'
@@ -153,7 +143,6 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
   const { resources } = useResources()
   const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && r.node === me.node && !r.template).sort((a, b) => (a.vmid || 0) - (b.vmid || 0))
   const [j, setJ] = useState<Job>(job)
-  const [custom, setCustom] = useState(!SCHEDULES.some((s) => s.value === job.schedule))
   const [enc, setEnc] = useState<'none' | 'key' | 'pass'>(job.encryptRecipient ? 'key' : job.hasPassphrase ? 'pass' : 'none')
   const [keypair, setKeypair] = useState<{ publicKey: string; privateKey: string } | null>(null)
   const [err, setErr] = useState('')
@@ -192,16 +181,7 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
             {targets.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.bucket}</option>)}
           </select>
         </Field>
-        <Field label="Schedule" hint={custom ? 'Cron: minute hour day month weekday, in the server time zone.' : undefined}>
-          {custom ? (
-            <div className="row"><input className="input mono" value={j.schedule} onChange={(e) => set({ schedule: e.target.value })} placeholder="30 2 * * *" /><button className="btn" onClick={() => { setCustom(false); set({ schedule: '30 2 * * *' }) }}>Presets</button></div>
-          ) : (
-            <select className="select input" value={j.schedule} onChange={(e) => (e.target.value === 'custom' ? setCustom(true) : set({ schedule: e.target.value }))}>
-              {SCHEDULES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              <option value="custom">Custom cron…</option>
-            </select>
-          )}
-        </Field>
+        <div className="full"><ScheduleEditor value={j.schedule} onChange={(schedule) => set({ schedule })} /></div>
         <Field label="Mode" hint="Snapshot keeps guests running.">
           <Segmented value={j.mode} onChange={(v) => set({ mode: v })} options={[{ value: 'snapshot', label: 'Snapshot' }, { value: 'suspend', label: 'Suspend' }, { value: 'stop', label: 'Stop' }]} />
         </Field>
@@ -785,6 +765,115 @@ export function OptionsEditor({ value, onChange }: { value: VzdumpOption[]; onCh
           )
         })}
         <div><button type="button" className="btn sm" onClick={add} disabled={!available.length}><Plus size={13} />Add option</button></div>
+      </div>
+    </div>
+  )
+}
+
+// =====================================================================
+// Schedule editor
+// =====================================================================
+
+const FREQS: { value: Freq; label: string }[] = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'hours', label: 'Every few hours' },
+  { value: 'hourly', label: 'Hourly' },
+  { value: 'custom', label: 'Custom (cron)' },
+  { value: 'manual', label: 'Manual only' },
+]
+
+interface Preview { next: string[]; labels: string[]; timezone: string; zone: string; error?: string }
+
+export function ScheduleEditor({ value, onChange }: { value: string; onChange: (cron: string) => void }) {
+  // Keep the builder state locally so switching frequency remembers the time.
+  const [s, setS] = useState<Schedule>(() => parseSchedule(value))
+  const [preview, setPreview] = useState<Preview | null>(null)
+  const update = (p: Partial<Schedule>) => {
+    const next = { ...s, ...p }
+    if (p.freq === 'custom' && s.freq !== 'custom') next.custom = buildSchedule(s) || '30 2 * * *'
+    setS(next)
+    onChange(buildSchedule(next))
+  }
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api<Preview>(`/api/schedule/preview?spec=${encodeURIComponent(value)}`)
+        .then(setPreview)
+        .catch((e) => setPreview({ next: [], labels: [], timezone: '', zone: '', error: e.message }))
+    }, 250)
+    return () => clearTimeout(t)
+  }, [value])
+
+  const time = (
+    <input className="input" type="time" style={{ width: 130 }} aria-label="Time" value={hhmm(s.hour, s.minute)} required
+      onChange={(e) => { const [h, m] = e.target.value.split(':').map(Number); if (!isNaN(h) && !isNaN(m)) update({ hour: h, minute: m }) }} />
+  )
+
+  return (
+    <div className="field">
+      <label>Schedule</label>
+      <div className="row wrap" style={{ gap: 10 }}>
+        <select className="select input" style={{ width: 180 }} aria-label="Frequency" value={s.freq} onChange={(e) => update({ freq: e.target.value as Freq })}>
+          {FREQS.map((f) => <option key={f.value} value={f.value}>{f.label}</option>)}
+        </select>
+
+        {s.freq === 'daily' && <><span className="muted">at</span>{time}</>}
+
+        {s.freq === 'weekly' && (
+          <>
+            <div className="segmented" role="group" aria-label="Days">
+              {WEEK_ORDER.map((d) => (
+                <button key={d} type="button" className={s.days.includes(d) ? 'on' : ''} aria-pressed={s.days.includes(d)}
+                  onClick={() => update({ days: s.days.includes(d) ? s.days.filter((x) => x !== d) : [...s.days, d] })}>{DAY_NAMES[d]}</button>
+              ))}
+            </div>
+            <span className="muted">at</span>{time}
+          </>
+        )}
+
+        {s.freq === 'monthly' && (
+          <>
+            <span className="muted">on day</span>
+            <select className="select input" style={{ width: 80 }} aria-label="Day of month" value={s.dayOfMonth} onChange={(e) => update({ dayOfMonth: Number(e.target.value) })}>
+              {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}</option>)}
+            </select>
+            <span className="muted">at</span>{time}
+          </>
+        )}
+
+        {s.freq === 'hours' && (
+          <>
+            <span className="muted">every</span>
+            <select className="select input" style={{ width: 80 }} aria-label="Hours between runs" value={s.everyHours} onChange={(e) => update({ everyHours: Number(e.target.value) })}>
+              {EVERY_HOURS.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+            <span className="muted">hours, starting at</span>{time}
+          </>
+        )}
+
+        {s.freq === 'hourly' && (
+          <>
+            <span className="muted">at minute</span>
+            <select className="select input" style={{ width: 80 }} aria-label="Minute" value={s.minute} onChange={(e) => update({ minute: Number(e.target.value) })}>
+              {Array.from({ length: 12 }, (_, i) => i * 5).map((m) => <option key={m} value={m}>:{String(m).padStart(2, '0')}</option>)}
+            </select>
+          </>
+        )}
+
+        {s.freq === 'custom' && (
+          <input className="input mono" style={{ flex: 1, minWidth: 180 }} aria-label="Cron expression" value={s.custom} placeholder="30 2 * * *"
+            onChange={(e) => update({ custom: e.target.value })} />
+        )}
+      </div>
+      <div className="hint">
+        {s.freq === 'custom' && <>Cron: minute hour day-of-month month weekday. </>}
+        {s.freq === 'weekly' && s.days.length === 0 && <>No days picked, so it runs every day. </>}
+        {s.freq === 'monthly' && <>Days 29–31 aren't offered because some months don't have them. </>}
+        {s.freq === 'manual' ? 'Runs only when you click Run now.'
+          : preview?.error ? <span style={{ color: 'var(--err)' }}>{preview.error}</span>
+          : preview?.next.length ? <>Next: {preview.labels.join(' · ')} <span className="muted">({preview.timezone}, the node's time zone)</span></>
+          : null}
       </div>
     </div>
   )

@@ -83,3 +83,21 @@ func ValidateSchedule(spec string) error {
 	_, err := Parser.Parse(spec)
 	return err
 }
+
+// NextRuns returns the next n times a schedule fires, in the server's time zone.
+func NextRuns(spec string, from time.Time, n int) ([]time.Time, error) {
+	sched, err := Parser.Parse(spec)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]time.Time, 0, n)
+	t := from
+	for i := 0; i < n; i++ {
+		t = sched.Next(t)
+		if t.IsZero() {
+			break
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}

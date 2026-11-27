@@ -114,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("DELETE /api/runs/{id}", s.admin(s.deleteRun))
 	m.HandleFunc("POST /api/runs/delete-failed", s.admin(s.deleteFailedRuns))
 	m.HandleFunc("GET /api/backup-options", s.authed(s.backupOptions))
+	m.HandleFunc("GET /api/schedule/preview", s.authed(s.schedulePreview))
 	m.HandleFunc("POST /api/restore", s.admin(s.restore))
 	m.HandleFunc("POST /api/backup-now", s.admin(s.backupNow))
 	m.HandleFunc("POST /api/keys/generate", s.admin(s.genKey))

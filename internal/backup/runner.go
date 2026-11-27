@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/url"
 	"os"
 	"os/exec"
@@ -111,6 +112,7 @@ type Runner struct {
 func NewRunner(cfg *config.Store, client *pve.Client, dataDir string) *Runner {
 	r := &Runner{Cfg: cfg, PVE: client, DataDir: dataDir}
 	r.load()
+	r.cleanupLeftovers()
 	return r
 }
 
@@ -681,8 +683,14 @@ func (r *Runner) restore(ctx context.Context, run *Run, gr *GuestResult, b s3sto
 	if err := os.MkdirAll(stageDir, 0o755); err != nil {
 		return err
 	}
-	name := strings.TrimSuffix(filepath.Base(o.Key), ".age")
+	name := stagedName(filepath.Base(o.Key), run.ID)
 	local := filepath.Join(stageDir, name)
+	// Record the file before creating it, so a crash mid-restore can't leave
+	// an untracked copy behind; cleanupLeftovers removes it on next start.
+	if err := r.trackStaged(run.ID, local); err != nil {
+		return fmt.Errorf("stage archive: %w", err)
+	}
+	defer r.untrackStaged(run.ID)
 	f, err := os.OpenFile(local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("stage archive: %w", err)
@@ -755,6 +763,67 @@ func (r *Runner) vzdumpTmp() (string, error) {
 		return "", err
 	}
 	return dir, os.Chmod(dir, 0o755)
+}
+
+// ---- restore staging files ----
+
+// stagedMarker is in the name of every file Pylon stages for a restore, so
+// clean-up can never touch a backup vzdump or a person put in the same folder.
+const stagedMarker = "-pylon-restore-"
+
+// stagedName turns an archive name like vzdump-qemu-101-2026_11_27-02_30_00.vma.zst[.age]
+// into vzdump-qemu-101-2026_11_27-02_30_00-pylon-restore-<run>.vma.zst. Proxmox
+// only needs the "vzdump-<type>-<vmid>-" prefix and the format extension.
+func stagedName(archive, runID string) string {
+	name := strings.TrimSuffix(archive, ".age")
+	for _, ext := range []string{".vma", ".tar", ".tgz"} {
+		if i := strings.LastIndex(name, ext); i > 0 {
+			return name[:i] + stagedMarker + runID + name[i:]
+		}
+	}
+	return name + stagedMarker + runID
+}
+
+func (r *Runner) stagingDir() string { return filepath.Join(r.DataDir, "restores-in-progress") }
+
+func (r *Runner) trackStaged(runID, path string) error {
+	if err := os.MkdirAll(r.stagingDir(), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(r.stagingDir(), runID), []byte(path), 0o600)
+}
+
+func (r *Runner) untrackStaged(runID string) {
+	_ = os.Remove(filepath.Join(r.stagingDir(), runID))
+}
+
+// cleanupLeftovers runs at start-up, when no backup or restore can be running.
+// It deletes archives staged by restores that were interrupted (Pylon killed or
+// the node rebooted mid-restore) and anything left in vzdump's temp dir.
+func (r *Runner) cleanupLeftovers() {
+	entries, _ := os.ReadDir(r.stagingDir())
+	for _, e := range entries {
+		marker := filepath.Join(r.stagingDir(), e.Name())
+		b, err := os.ReadFile(marker)
+		if err == nil {
+			path := strings.TrimSpace(string(b))
+			// Only ever delete a file Pylon named itself.
+			if filepath.IsAbs(path) && strings.Contains(filepath.Base(path), stagedMarker) {
+				if err := os.Remove(path); err == nil {
+					log.Printf("removed archive left by an interrupted restore: %s", path)
+				}
+			}
+		}
+		_ = os.Remove(marker)
+	}
+	tmp := filepath.Join(r.DataDir, "vzdump-tmp")
+	leftovers, _ := os.ReadDir(tmp)
+	for _, e := range leftovers {
+		_ = os.RemoveAll(filepath.Join(tmp, e.Name()))
+	}
+	if len(leftovers) > 0 {
+		log.Printf("removed %d leftover item(s) from %s", len(leftovers), tmp)
+	}
 }
 
 // stagingArea picks where a restore downloads its archive: a storage on this

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -554,6 +555,49 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, _ *session) {
 func (s *Server) deleteFailedRuns(w http.ResponseWriter, r *http.Request, _ *session) {
 	n := s.Run.Delete(func(x *backup.Run) bool { return x.Status == "error" })
 	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
+}
+
+// schedulePreview shows when a cron schedule would run next, in the node's
+// time zone (the scheduler runs in it too).
+func (s *Server) schedulePreview(w http.ResponseWriter, r *http.Request, _ *session) {
+	spec := strings.TrimSpace(r.URL.Query().Get("spec"))
+	now := time.Now()
+	zone, _ := now.Zone()
+	res := map[string]any{"timezone": localZoneName(), "zone": zone, "next": []string{}, "labels": []string{}}
+	if spec == "" {
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+	next, err := backup.NextRuns(spec, now, 3)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid schedule: " + err.Error()})
+		return
+	}
+	out, labels := []string{}, []string{}
+	for _, t := range next {
+		out = append(out, t.Format(time.RFC3339))
+		labels = append(labels, t.Format("Mon 2 Jan 15:04")) // in the node's zone, as the scheduler sees it
+	}
+	res["next"], res["labels"] = out, labels
+	writeJSON(w, http.StatusOK, res)
+}
+
+// localZoneName is the node's time zone as an IANA name (e.g. Europe/London)
+// when it can be found, otherwise the abbreviation (e.g. GMT).
+func localZoneName() string {
+	if tz := os.Getenv("TZ"); tz != "" {
+		return strings.TrimPrefix(tz, ":")
+	}
+	if b, err := os.ReadFile("/etc/timezone"); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		return strings.TrimSpace(string(b))
+	}
+	if target, err := os.Readlink("/etc/localtime"); err == nil {
+		if i := strings.Index(target, "zoneinfo/"); i >= 0 {
+			return target[i+len("zoneinfo/"):]
+		}
+	}
+	zone, _ := time.Now().Zone()
+	return zone
 }
 
 func (s *Server) backupOptions(w http.ResponseWriter, r *http.Request, _ *session) {
