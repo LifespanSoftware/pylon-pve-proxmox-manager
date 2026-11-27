@@ -78,7 +78,7 @@ Config lives in `/var/lib/pylon/config.json` (mode 0600; it holds S3 secrets) an
 
 ## Releases
 
-Push a version tag and GitHub Actions builds, tests and publishes a release with Linux amd64 and arm64 tarballs (binary, `install.sh`, systemd unit, README) and a `SHA256SUMS` file:
+Add a section for the version to [CHANGELOG.md](CHANGELOG.md) (it becomes the release notes), then push a version tag. GitHub Actions builds, tests and publishes a release with Linux amd64 and arm64 tarballs (binary, `install.sh`, systemd unit, README) and a `SHA256SUMS` file:
 
 ```bash
 git tag v0.1.0 && git push origin v0.1.0

@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to Pylon are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
+[Semantic Versioning](https://semver.org/).
+
+Each release's notes on GitHub are taken from its section below, so add an
+entry before tagging. The release workflow fails if the tag has no section.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-11-27
+
+First release. Pylon has been tested end to end against a simulated cluster
+and in-memory S3, but not yet against a real Proxmox VE node. Try it on a
+spare node first.
+
+### Added
+
+- Web UI for Proxmox VE: cluster overview with per-node gauges and charts;
+  VM and container list with search, filters and start / shut down / reboot /
+  stop; per-guest drawer with CPU, memory and network charts, config and that
+  guest's S3 backups; storage and task pages with task logs.
+- Sign-in with Proxmox accounts (PAM and PVE realms, TOTP). Actions run as the
+  signed-in user, so Proxmox permissions apply.
+- S3 backups: `vzdump --stdout` streamed straight into an S3 multipart upload
+  with no local staging. Works with AWS S3, Cloudflare R2, Backblaze B2,
+  Wasabi, MinIO and other S3-compatible stores, with provider presets and a
+  connection test that checks write access.
+- Client-side encryption with age (public key or passphrase) before upload.
+- Retention with the same rules as Proxmox Backup Server (keep last, daily,
+  weekly, monthly, yearly). A guest whose latest backup failed is never pruned.
+- Scheduled backup jobs (cron), "all guests on this node" with exclusions,
+  snapshot / suspend / stop modes, compression choice, bandwidth limit, and
+  one-off "Back up to S3" from a guest.
+- Restore to a new VMID (with new MAC addresses) or over the original, to any
+  storage, with optional start. Checks for VMID conflicts before downloading.
+- Run history with live per-guest progress, logs and cancel.
+- A manifest next to each archive (SHA-256, guest name, job, encryption).
+- Light and dark themes and a phone layout.
+- Demo mode (`--demo`) with a simulated two-node cluster and in-memory S3.
+- Single static binary with the UI embedded, systemd unit, installer, and a
+  GitHub Actions workflow that publishes Linux amd64 and arm64 releases.
+
+### Known limitations
+
+- Every backup is a full archive; no deduplication or incrementals.
+- Backups cover guests on the node Pylon runs on; install it on each node.
+- With the default 64 MiB part size, one backup can be at most about 625 GiB.
+  Raise the target's part size for larger guests.
+- Restores stage the archive in the node's dump directory first.
+- Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
+
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/tag/v0.1.0

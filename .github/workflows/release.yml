@@ -19,6 +19,10 @@ jobs:
         with:
           fetch-depth: 0 # git describe needs tags for the version string
 
+      - name: Check CHANGELOG has an entry for this tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: scripts/changelog-notes.sh "$GITHUB_REF_NAME" > /dev/null
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -59,6 +63,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: pylon-dist
@@ -69,6 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          flags="--generate-notes --verify-tag"
+          scripts/changelog-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+          flags="--verify-tag"
           case "$TAG" in *-*) flags="$flags --prerelease";; esac
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Pylon $TAG" $flags
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Pylon $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" $flags
