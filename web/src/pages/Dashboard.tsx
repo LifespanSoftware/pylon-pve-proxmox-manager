@@ -1,7 +1,7 @@
 import { Activity, AlertTriangle, CheckCircle2, CloudUpload, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
 import { api, Overview, pve, Resource, Task } from '../api'
 import { useResources } from '../App'
-import { AreaChart, ago, bytes, Callout, Card, duration, GuestIcon, Meter, pct, Ring, RunBadge, Stat, StatusBadge, until, usePoll } from '../ui'
+import { AreaChart, ago, bytes, Callout, Card, duration, GuestIcon, Meter, pct, Ring, RunBadge, Stat, until, usePoll } from '../ui'
 
 export default function Dashboard({ go }: { go: (to: string) => void }) {
   const { resources } = useResources()
@@ -84,12 +84,13 @@ export default function Dashboard({ go }: { go: (to: string) => void }) {
           <table className="table">
             <tbody>
               {(tasks.data || []).slice(0, 6).map((t) => (
-                <tr key={t.upid}>
-                  <td>
-                    <div style={{ fontWeight: 600 }}>{taskLabel(t)}</div>
-                    <div className="small muted">{t.node} · {t.user} · {ago(t.starttime)}</div>
+                <tr key={t.upid} className="clickable" onClick={() => go('tasks')}>
+                  <td className="cell-shrink">
+                    <div className="ellipsis" style={{ fontWeight: 600 }}>{taskLabel(t)}</div>
+                    <div className="small muted ellipsis">{t.node} · {t.user} · {ago(t.starttime)}</div>
+                    <TaskError t={t} />
                   </td>
-                  <td className="right">{t.endtime ? <StatusBadge status={t.status || 'OK'} label={t.status === 'OK' ? 'OK' : t.status} /> : <span className="badge info">running</span>}</td>
+                  <td className="right nowrap"><TaskStatus t={t} /></td>
                 </tr>
               ))}
             </tbody>
@@ -138,9 +139,23 @@ function NodeCard({ node, guests }: { node: Resource; guests: Resource[] }) {
   )
 }
 
+/** Short status badge. PVE puts the whole error message in `status`, so the
+ *  badge says Failed/Warnings and TaskError shows the message, truncated. */
+export function TaskStatus({ t }: { t: Task }) {
+  if (!t.endtime) return <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />Running</span>
+  if (!t.status || t.status === 'OK') return <span className="badge ok"><span className="dot ok" />OK</span>
+  if (t.status.startsWith('WARNINGS')) return <span className="badge warn" title={t.status}><span className="dot warn" />Warnings</span>
+  return <span className="badge err" title={t.status}><span className="dot err" />Failed</span>
+}
+
+export function TaskError({ t }: { t: Task }) {
+  if (!t.endtime || !t.status || t.status === 'OK') return null
+  return <div className="small ellipsis" style={{ color: t.status.startsWith('WARNINGS') ? 'var(--warn)' : 'var(--err)' }} title={t.status}>{t.status}</div>
+}
+
 export function taskLabel(t: Task): string {
   const names: Record<string, string> = {
-    qmstart: 'Start VM', qmstop: 'Stop VM', qmshutdown: 'Shutdown VM', qmreboot: 'Reboot VM', vncproxy: 'Console', vzdump: 'Backup',
+    vncshell: 'Node shell', termproxy: 'Node shell', spiceproxy: 'SPICE console', qmstart: 'Start VM', qmstop: 'Stop VM', qmshutdown: 'Shutdown VM', qmreboot: 'Reboot VM', vncproxy: 'Console', vzdump: 'Backup',
     vzstart: 'Start CT', vzstop: 'Stop CT', vzshutdown: 'Shutdown CT', vzreboot: 'Reboot CT', aptupdate: 'Update package database',
     qmrestore: 'Restore VM', vzrestore: 'Restore CT', qmigrate: 'Migrate VM', vzmigrate: 'Migrate CT', qmclone: 'Clone VM', qmsnapshot: 'Snapshot',
   }

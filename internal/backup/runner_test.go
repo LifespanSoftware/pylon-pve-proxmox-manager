@@ -3,6 +3,7 @@ package backup
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,7 +20,17 @@ func TestBackupPruneRestore(t *testing.T) {
 	dir := t.TempDir()
 	vz := filepath.Join(dir, "vzdump")
 	// 3 MB of random data, plus a line of progress on stderr like the real tool.
-	if err := os.WriteFile(vz, []byte("#!/bin/sh\necho 'INFO: fake vzdump' >&2\nhead -c 3000000 /dev/urandom\n"), 0o755); err != nil {
+	// Like real vzdump on a node whose "local" storage doesn't allow backups, it
+	// fails unless --dumpdir is given (regression test for that bug).
+	script := `#!/bin/sh
+case "$*" in *--dumpdir*) ;; *)
+  echo "INFO: could not get storage information for 'local': can't use storage 'local' for backups - wrong content type" >&2
+  exit 255 ;;
+esac
+echo 'INFO: fake vzdump' >&2
+head -c 3000000 /dev/urandom
+`
+	if err := os.WriteFile(vz, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s3addr, err := demo.StartS3("bkt")
@@ -114,5 +125,45 @@ func TestBackupPruneRestore(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(filepath.Join(dir, "dump")); len(left) != 0 {
 		t.Errorf("staging dir not cleaned: %v", left)
+	}
+}
+
+// When vzdump fails, the guest's error should carry vzdump's own message, not
+// just "exit status 255".
+func TestVzdumpErrorIsReported(t *testing.T) {
+	dir := t.TempDir()
+	vz := filepath.Join(dir, "vzdump")
+	script := "#!/bin/sh\necho 'INFO: starting' >&2\necho 'ERROR: Backup of VM 100 failed - disk is locked' >&2\nexit 255\n"
+	if err := os.WriteFile(vz, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s3addr, err := demo.StartS3("bkt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs, _ := config.Open(filepath.Join(dir, "config.json"))
+	pveURL := demo.NewPVE().Start()
+	_ = cs.Update(func(c *config.Config) error {
+		c.PVE = config.PVE{URL: pveURL, Node: "pve1", DumpDir: filepath.Join(dir, "dump"), DumpStorage: "local", VzdumpPath: vz}
+		c.Targets = []config.Target{{ID: "t", Name: "t", Endpoint: s3addr, Bucket: "bkt", AccessKey: "a", SecretKey: "b", PathStyle: true, Region: "us-east-1"}}
+		return nil
+	})
+	r := NewRunner(cs, pve.New(pveURL, false), dir)
+	id, err := r.StartJob(config.Job{ID: "j", Name: "j", TargetID: "t", VMIDs: []int{100}}, pve.Auth{APIToken: "x!y=z"}, "manual", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var run *Run
+	for i := 0; i < 100; i++ {
+		if run, _ = r.Get(id); run.Status != "running" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if run.Status != "error" || len(run.Guests) != 1 {
+		t.Fatalf("status %s, guests %d", run.Status, len(run.Guests))
+	}
+	if got := run.Guests[0].Error; !strings.Contains(got, "disk is locked") {
+		t.Fatalf("error %q should include vzdump's message", got)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -366,7 +367,15 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 	if len(argv) == 0 {
 		argv = []string{"vzdump"}
 	}
-	args := append(argv[1:], strconv.Itoa(gr.VMID), "--stdout", "--mode", mode, "--compress", compress)
+	// --dumpdir stops vzdump from resolving a default storage ("local") and
+	// failing when that storage isn't configured for backups. Nothing is written
+	// there with --stdout except temporary files some modes need.
+	dumpdir := filepath.Join(r.DataDir, "vzdump-tmp")
+	if err := os.MkdirAll(dumpdir, 0o700); err != nil {
+		fail(err)
+		return
+	}
+	args := append(argv[1:], strconv.Itoa(gr.VMID), "--stdout", "--mode", mode, "--compress", compress, "--dumpdir", dumpdir)
 	if compress == "zstd" {
 		args = append(args, "--zstd", "0") // 0 = half the cores
 	}
@@ -384,12 +393,22 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 		return
 	}
 	var logWG sync.WaitGroup
+	var lastErr, lastLine string // for a useful error message if vzdump fails
 	logWG.Add(1)
 	go func() {
 		defer logWG.Done()
 		sc := bufio.NewScanner(stderr)
 		for sc.Scan() {
-			run.logf("   %s", sc.Text())
+			line := sc.Text()
+			run.logf("   %s", line)
+			t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "INFO:"))
+			if t == "" {
+				continue
+			}
+			lastLine = t
+			if strings.HasPrefix(strings.TrimSpace(line), "ERROR") || strings.Contains(t, "can't") || strings.Contains(t, "could not") {
+				lastErr = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "ERROR:"))
+			}
 		}
 	}()
 
@@ -416,7 +435,15 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 		case cpErr != nil:
 			pw.CloseWithError(cpErr)
 		case waitErr != nil:
-			pw.CloseWithError(fmt.Errorf("vzdump failed: %w", waitErr))
+			why := lastErr
+			if why == "" {
+				why = lastLine
+			}
+			if why != "" {
+				pw.CloseWithError(fmt.Errorf("vzdump failed: %s (%v)", why, waitErr))
+			} else {
+				pw.CloseWithError(fmt.Errorf("vzdump failed: %w", waitErr))
+			}
 		default:
 			pw.Close()
 		}
@@ -485,7 +512,7 @@ type RestoreOptions struct {
 	Storage    string `json:"storage"` // where disks go; "" = as in backup
 	Force      bool   `json:"force"`   // overwrite existing guest
 	Start      bool   `json:"start"`
-	Unique     bool   `json:"unique"` // new MAC addresses (qemu)
+	Unique     bool   `json:"unique"`               // new MAC addresses (qemu)
 	Identity   string `json:"identity,omitempty"`   // AGE-SECRET-KEY-1...
 	Passphrase string `json:"passphrase,omitempty"` // for passphrase-encrypted backups
 }
@@ -569,11 +596,15 @@ func (r *Runner) restore(ctx context.Context, run *Run, gr *GuestResult, b s3sto
 		}
 		run.logf("Decrypting with age")
 	}
-	if err := os.MkdirAll(pc.DumpDir, 0o755); err != nil {
+	stageStorage, stageDir, err := r.stagingArea(ctx, auth, pc)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
 		return err
 	}
 	name := strings.TrimSuffix(filepath.Base(o.Key), ".age")
-	local := filepath.Join(pc.DumpDir, name)
+	local := filepath.Join(stageDir, name)
 	f, err := os.OpenFile(local, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("stage archive: %w", err)
@@ -589,7 +620,7 @@ func (r *Runner) restore(ctx context.Context, run *Run, gr *GuestResult, b s3sto
 	run.update(func() { gr.Bytes = size })
 	run.logf("Staged at %s, handing to Proxmox", local)
 
-	volid := pc.DumpStorage + ":backup/" + name
+	volid := stageStorage + ":backup/" + name
 	p := map[string]string{"vmid": strconv.Itoa(o.VMID)}
 	var path string
 	if b.Type == "qemu" {
@@ -631,6 +662,55 @@ func (r *Runner) restore(ctx context.Context, run *Run, gr *GuestResult, b s3sto
 	return nil
 }
 
+// stagingArea picks where a restore downloads its archive: a storage on this
+// node that accepts backups (so PVE can restore from "<storage>:backup/<file>")
+// and has a local path. Order: the configured storage, node-local ones, then
+// shared ones. Falls back to the configured dump dir if the API can't be asked.
+func (r *Runner) stagingArea(ctx context.Context, auth pve.Auth, pc config.PVE) (storage, dir string, err error) {
+	var list []struct {
+		Storage string `json:"storage"`
+		Type    string `json:"type"`
+		Shared  int    `json:"shared"`
+	}
+	q := url.Values{"content": {"backup"}, "enabled": {"1"}}
+	if err := r.PVE.Do(ctx, auth, "GET", "/nodes/"+pc.Node+"/storage", q, &list); err != nil {
+		return pc.DumpStorage, pc.DumpDir, nil
+	}
+	if len(list) == 0 {
+		return "", "", fmt.Errorf("no storage on %s accepts backups, so Proxmox has nowhere to restore from. "+
+			"In Proxmox, open Datacenter → Storage → local → Edit and add \"VZDump backup file\" to Content "+
+			"(Pylon only uses it to stage the archive during a restore)", pc.Node)
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		rank := func(k int) int {
+			switch {
+			case list[k].Storage == pc.DumpStorage:
+				return 0
+			case list[k].Shared == 0:
+				return 1
+			}
+			return 2
+		}
+		return rank(i) < rank(j)
+	})
+	var names []string
+	for _, s := range list {
+		names = append(names, s.Storage)
+		var sc struct {
+			Path string `json:"path"`
+		}
+		if err := r.PVE.Do(ctx, auth, "GET", "/storage/"+s.Storage, nil, &sc); err == nil && sc.Path != "" {
+			return s.Storage, filepath.Join(sc.Path, "dump"), nil
+		}
+		if s.Storage == pc.DumpStorage && pc.DumpDir != "" { // can't read storage config: trust settings
+			return s.Storage, pc.DumpDir, nil
+		}
+	}
+	return "", "", fmt.Errorf("the backup storages on %s (%s) have no local directory to stage the archive in "+
+		"(e.g. Proxmox Backup Server storage). Add \"VZDump backup file\" to a directory storage such as local",
+		pc.Node, strings.Join(names, ", "))
+}
+
 // ---- helpers ----
 
 type countingReader struct {
@@ -651,7 +731,9 @@ type limiter struct {
 	sent  int64
 }
 
-func newLimiter(r io.Reader, rate int64) *limiter { return &limiter{r: r, rate: rate, start: time.Now()} }
+func newLimiter(r io.Reader, rate int64) *limiter {
+	return &limiter{r: r, rate: rate, start: time.Now()}
+}
 
 func (l *limiter) Read(p []byte) (int, error) {
 	if int64(len(p)) > l.rate/10 {

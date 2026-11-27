@@ -500,7 +500,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"targets": len(cfg.Targets), "jobs": jobs, "recentRuns": recent,
-		"week": map[string]int64{"ok": ok, "failed": failed, "bytes": total},
+		"week":        map[string]int64{"ok": ok, "failed": failed, "bytes": total},
 		"hasApiToken": cfg.PVE.APIToken != "",
 	})
 }

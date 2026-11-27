@@ -32,7 +32,8 @@ export default function Settings() {
           </Field>
         </div>
       </Card>
-      <Card title="Restore staging">
+      <Card title="Restore staging fallback">
+        <p className="small muted" style={{ marginTop: 0 }}>Restores download the archive into a storage on this node that accepts backups, which Pylon finds through the Proxmox API. These settings are used only if it can't ask.</p>
         <div className="form-grid">
           <Field label="Dump directory" hint="Restores download here temporarily"><input className="input mono" value={f.dumpDir} onChange={(e) => set({ dumpDir: e.target.value })} /></Field>
           <Field label="PVE storage ID for that directory" hint="Usually “local” for /var/lib/vz/dump"><input className="input mono" value={f.dumpStorage} onChange={(e) => set({ dumpStorage: e.target.value })} /></Field>

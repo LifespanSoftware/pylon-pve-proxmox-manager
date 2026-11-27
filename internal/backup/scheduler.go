@@ -83,4 +83,3 @@ func ValidateSchedule(spec string) error {
 	_, err := Parser.Parse(spec)
 	return err
 }
-

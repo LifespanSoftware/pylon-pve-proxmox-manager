@@ -145,7 +145,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             <div className="spacer" />
             {me.demo && <span className="badge accent">Demo mode · simulated cluster</span>}
             {res.error && <span className="badge err">Proxmox unreachable</span>}
-            <span className="badge"><span className="dot ok" />{resources.filter((r) => r.type === 'node' && r.status === 'online').length} nodes online</span>
+            {(() => { const n = resources.filter((r) => r.type === 'node' && r.status === 'online').length; return <span className="badge"><span className="dot ok" />{n} node{n === 1 ? '' : 's'} online</span> })()}
           </header>
           <main className="content">{body}</main>
         </div>

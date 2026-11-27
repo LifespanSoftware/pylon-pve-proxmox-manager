@@ -135,22 +135,22 @@ func (c *Client) Login(ctx context.Context, username, password, otp string) (Aut
 var ErrNeedTFA = fmt.Errorf("two-factor code required")
 
 type Resource struct {
-	ID      string  `json:"id"`
-	Type    string  `json:"type"` // qemu | lxc | node | storage
-	Node    string  `json:"node"`
-	VMID    int     `json:"vmid"`
-	Name    string  `json:"name"`
-	Status  string  `json:"status"`
-	Storage string  `json:"storage"`
-	Tags    string  `json:"tags"`
-	CPU     float64 `json:"cpu"`
-	MaxCPU  float64 `json:"maxcpu"`
-	Mem     int64   `json:"mem"`
-	MaxMem  int64   `json:"maxmem"`
-	Disk    int64   `json:"disk"`
-	MaxDisk int64   `json:"maxdisk"`
-	Uptime  int64   `json:"uptime"`
-	Template int    `json:"template"`
+	ID       string  `json:"id"`
+	Type     string  `json:"type"` // qemu | lxc | node | storage
+	Node     string  `json:"node"`
+	VMID     int     `json:"vmid"`
+	Name     string  `json:"name"`
+	Status   string  `json:"status"`
+	Storage  string  `json:"storage"`
+	Tags     string  `json:"tags"`
+	CPU      float64 `json:"cpu"`
+	MaxCPU   float64 `json:"maxcpu"`
+	Mem      int64   `json:"mem"`
+	MaxMem   int64   `json:"maxmem"`
+	Disk     int64   `json:"disk"`
+	MaxDisk  int64   `json:"maxdisk"`
+	Uptime   int64   `json:"uptime"`
+	Template int     `json:"template"`
 }
 
 func (c *Client) Resources(ctx context.Context, a Auth, typ string) ([]Resource, error) {

@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Activity } from 'lucide-react'
 import { pve, Task } from '../api'
-import { taskLabel } from './Dashboard'
-import { Card, dateTime, duration, Empty, Modal, Spinner, StatusBadge, usePoll } from '../ui'
+import { TaskError, taskLabel, TaskStatus } from './Dashboard'
+import { Card, dateTime, duration, Empty, Modal, Spinner, usePoll } from '../ui'
 
 export default function Tasks() {
   const tasks = usePoll(() => pve<Task[]>('/cluster/tasks'), 5000)
@@ -17,12 +17,12 @@ export default function Tasks() {
             <tbody>
               {tasks.data.map((t) => (
                 <tr key={t.upid} className="clickable" onClick={() => setOpen(t)}>
-                  <td><b>{taskLabel(t)}</b></td>
+                  <td className="cell-shrink"><b>{taskLabel(t)}</b><TaskError t={t} /></td>
                   <td className="muted">{t.node}</td>
                   <td className="muted">{t.user}</td>
                   <td className="muted nowrap">{dateTime(t.starttime)}</td>
                   <td className="muted">{t.endtime ? duration(t.endtime - t.starttime || 1) : duration(Date.now() / 1000 - t.starttime)}</td>
-                  <td>{t.endtime ? <StatusBadge status={t.status === 'OK' ? 'ok' : t.status || 'error'} label={t.status} /> : <span className="badge info">running</span>}</td>
+                  <td className="nowrap"><TaskStatus t={t} /></td>
                 </tr>
               ))}
             </tbody>

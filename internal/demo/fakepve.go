@@ -76,6 +76,14 @@ func NewPVE() *PVE {
 		p.addTask("pve1", []string{"vncproxy", "qmstart", "vzdump", "qmshutdown", "aptupdate", "vzstart"}[i],
 			[]string{"101", "102", "", "105", "", "104"}[i], "root@pam", t, t.Add(time.Duration(5+i*3)*time.Second))
 	}
+	// Like a real node: a shell left open (still running) and failed backups
+	// whose status is the full error message.
+	p.addTask("pve1", "vncshell", "", "root@pam", now.Add(-time.Minute), time.Time{})
+	for _, id := range []string{"210", "100"} {
+		t := p.addTask("pve1", "vzdump", id, "root@pam", now.Add(-2*time.Minute), now.Add(-2*time.Minute+3*time.Second))
+		t.Status = "could not get storage information for 'local': can't use storage 'local' for backups - wrong content type"
+	}
+	p.addTask("pve1", "vncshell", "", "root@pam", now.Add(-5*time.Hour), time.Time{})
 	return p
 }
 
@@ -167,7 +175,7 @@ func (p *PVE) resources(typ string) []map[string]any {
 	if typ == "" || typ == "storage" {
 		st := []struct {
 			node, id, kind, content string
-			used, total int64
+			used, total             int64
 		}{
 			{"pve1", "local", "dir", "iso,vztmpl,backup", 38 * GiB, 94 * GiB},
 			{"pve1", "local-zfs", "zfspool", "images,rootdir", 612 * GiB, 1700 * GiB},
@@ -246,11 +254,11 @@ func (p *PVE) Handler() http.Handler {
 				if n.name == parts[1] {
 					cpu, mem := p.nodeLoad(n, time.Now())
 					data(w, map[string]any{"cpu": cpu, "uptime": int64(time.Since(p.boot).Seconds()),
-						"loadavg": []string{fmt.Sprintf("%.2f", cpu*n.cpus), "1.20", "1.05"},
-						"memory":  map[string]int64{"used": mem, "total": n.mem, "free": n.mem - mem},
-						"rootfs":  map[string]int64{"used": 12 * GiB, "total": 94 * GiB},
-						"swap":    map[string]int64{"used": 0, "total": 8 * GiB},
-						"cpuinfo": map[string]any{"model": "AMD Ryzen 9 7950X 16-Core Processor", "cpus": n.cpus, "sockets": 1},
+						"loadavg":  []string{fmt.Sprintf("%.2f", cpu*n.cpus), "1.20", "1.05"},
+						"memory":   map[string]int64{"used": mem, "total": n.mem, "free": n.mem - mem},
+						"rootfs":   map[string]int64{"used": 12 * GiB, "total": 94 * GiB},
+						"swap":     map[string]int64{"used": 0, "total": 8 * GiB},
+						"cpuinfo":  map[string]any{"model": "AMD Ryzen 9 7950X 16-Core Processor", "cpus": n.cpus, "sockets": 1},
 						"kversion": "Linux 6.14.11-4-pve", "pveversion": "pve-manager/9.1.1/demo"})
 					return
 				}
@@ -269,10 +277,11 @@ func (p *PVE) Handler() http.Handler {
 			})
 		case len(parts) == 3 && parts[0] == "nodes" && parts[2] == "storage":
 			var out []map[string]any
+			want := r.URL.Query().Get("content")
 			for _, s := range p.resources("storage") {
-				if s["node"] == parts[1] {
+				if s["node"] == parts[1] && (want == "" || strings.Contains(s["content"].(string), want)) {
 					out = append(out, map[string]any{"storage": s["storage"], "type": s["plugintype"], "content": s["content"],
-						"used": s["disk"], "total": s["maxdisk"], "avail": s["maxdisk"].(int64) - s["disk"].(int64), "active": 1, "enabled": 1})
+						"used": s["disk"], "total": s["maxdisk"], "avail": s["maxdisk"].(int64) - s["disk"].(int64), "active": 1, "enabled": 1, "shared": s["shared"]})
 				}
 			}
 			data(w, out)
@@ -443,4 +452,3 @@ func FakeVzdump(args []string) int {
 	log("Finished Backup of VM %d", vmid)
 	return 0
 }
-

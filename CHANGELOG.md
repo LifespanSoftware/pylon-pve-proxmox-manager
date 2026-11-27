@@ -9,6 +9,26 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-11-27
+
+### Fixed
+
+- Backups failed with "can't use storage 'local' for backups - wrong content
+  type" on nodes whose `local` storage isn't set to hold backups. Pylon now
+  gives `vzdump` its own working directory, so no backup storage is needed to
+  back up to S3.
+- Restores no longer assume the `local` storage. Pylon asks Proxmox which
+  storages on the node accept backups and stages the archive in one of them,
+  preferring the configured one, then node-local, then shared. If none can be
+  used, the error says how to fix it.
+- When `vzdump` fails, the error now shows its own message instead of only
+  "exit status 255".
+- Overview: a failed Proxmox task's error message no longer pushes past the
+  "Recent tasks" card. Tasks show a short Failed / Warnings / Running / OK
+  badge with the error on its own line (truncated on the Overview, in full on
+  the Tasks page), and node shells are labelled "Node shell".
+- The header says "1 node online" instead of "1 nodes online".
+
 ## [0.1.0] - 2026-11-27
 
 First release. Pylon has been tested end to end against a simulated cluster
@@ -59,5 +79,6 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/tag/v0.1.0

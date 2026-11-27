@@ -216,6 +216,10 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
 .guest-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent-text); }
 .guest-icon.lxc { background: color-mix(in srgb, var(--chart-2) 16%, transparent); color: var(--chart-2); }
 .table-wrap { overflow-x: auto; }
+/* A cell that takes the leftover width and lets its text truncate with "…"
+   instead of pushing other columns (or the card) wider. */
+.table td.cell-shrink { max-width: 0; width: 100%; }
+.card-body.flush { overflow-x: auto; }
 
 /* ---------- drawer / modal ---------- */
 .overlay { position: fixed; inset: 0; background: rgb(8 10 20 / .45); z-index: 40; animation: fade .15s; }
