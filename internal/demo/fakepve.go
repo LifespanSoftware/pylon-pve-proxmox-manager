@@ -221,15 +221,27 @@ func (p *PVE) Handler() http.Handler {
 			data(w, nil)
 			return
 		}
-		if c, err := r.Cookie("PVEAuthCookie"); (err != nil || !strings.HasPrefix(c.Value, "PVE:")) && !strings.HasPrefix(r.Header.Get("Authorization"), "PVEAPIToken=") {
+		authz := r.Header.Get("Authorization")
+		if c, err := r.Cookie("PVEAuthCookie"); (err != nil || !strings.HasPrefix(c.Value, "PVE:")) && !strings.HasPrefix(authz, "PVEAPIToken=") {
 			w.WriteHeader(401)
 			data(w, nil)
+			return
+		}
+		// Tokens: a secret of "wrong" is rejected like a bad secret; a token
+		// named "privsep" has Privilege Separation on and no permissions.
+		if strings.HasSuffix(authz, "=wrong") {
+			w.WriteHeader(401)
+			data(w, nil)
+			return
+		}
+		if strings.Contains(authz, "!privsep=") && path == "/access/permissions" {
+			data(w, map[string]any{})
 			return
 		}
 
 		switch {
 		case path == "/access/permissions":
-			data(w, map[string]any{"/": map[string]int{"Sys.Modify": 1, "VM.Backup": 1}})
+			data(w, map[string]any{"/": map[string]int{"Sys.Audit": 1, "Sys.Modify": 1, "VM.Audit": 1, "VM.Backup": 1, "VM.Allocate": 1, "VM.PowerMgmt": 1, "Datastore.Audit": 1, "Datastore.AllocateSpace": 1}})
 		case path == "/version":
 			data(w, map[string]any{"version": "9.1.1", "release": "9.1", "repoid": "demo"})
 		case path == "/cluster/status":

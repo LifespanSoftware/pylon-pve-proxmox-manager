@@ -9,6 +9,24 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-27
+
+### Fixed
+
+- The API token instructions told you to create a token named
+  `root@pam!pylon`, which Proxmox rejects ("tokenid: value does not match the
+  regex pattern"). The Token ID in Proxmox is just `pylon`; `root@pam!pylon` is
+  the full ID it shows afterwards. Settings now walks through the steps.
+
+### Changed
+
+- Settings has separate Token ID and Secret boxes, matching what Proxmox
+  shows. A full `user@realm!name=secret` pasted into the Token ID box still
+  works.
+- Pylon checks the token with Proxmox before saving it. A token Proxmox
+  rejects isn't saved, and if the token can't back up guests (usually
+  Privilege Separation left on) you get a warning saying how to fix it.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added
@@ -102,7 +120,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/tag/v0.1.0

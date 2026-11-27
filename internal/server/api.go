@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,17 +28,83 @@ type settingsView struct {
 	DumpStorage string `json:"dumpStorage"`
 	HasAPIToken bool   `json:"hasApiToken"`
 	APITokenID  string `json:"apiTokenId"`
-	APIToken    string `json:"apiToken,omitempty"` // write-only
+	APIToken    string `json:"apiToken,omitempty"`       // write-only: "user@realm!id=secret"
+	TokenSecret string `json:"apiTokenSecret,omitempty"` // write-only: secret, with apiTokenId
+	Warning     string `json:"warning,omitempty"`
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ *session) {
+	writeJSON(w, http.StatusOK, s.settings(""))
+}
+
+func (s *Server) settings(warning string) settingsView {
 	c := s.Cfg.Get().PVE
 	v := settingsView{Node: c.Node, PVEURL: c.URL, InsecureTLS: c.InsecureTLS, DumpDir: c.DumpDir,
 		DumpStorage: c.DumpStorage, HasAPIToken: c.APIToken != ""}
 	if i := strings.Index(c.APIToken, "="); i > 0 {
 		v.APITokenID = c.APIToken[:i]
 	}
-	writeJSON(w, http.StatusOK, v)
+	v.Warning = warning
+	return v
+}
+
+// Proxmox shows a new token as Token ID "user@realm!name" plus a Secret.
+var tokenIDRE = regexp.MustCompile(`^[^\s@!=]+@[^\s!=]+![A-Za-z][A-Za-z0-9._-]*$`)
+
+// parseToken accepts the Token ID and Secret as Proxmox shows them, or the
+// combined "user@realm!name=secret" form in the ID field.
+func parseToken(id, secret string) (string, error) {
+	id, secret = strings.TrimSpace(id), strings.TrimSpace(secret)
+	id = strings.TrimPrefix(id, "PVEAPIToken=")
+	if i := strings.Index(id, "="); i > 0 && secret == "" {
+		id, secret = id[:i], id[i+1:]
+	}
+	if !tokenIDRE.MatchString(id) {
+		if !strings.Contains(id, "!") {
+			return "", errors.New("Token ID must be the full ID Proxmox shows after creating the token, like root@pam!pylon")
+		}
+		return "", fmt.Errorf("%q isn't a valid Token ID; it should look like root@pam!pylon", id)
+	}
+	if secret == "" || strings.ContainsAny(secret, " \t=") {
+		return "", errors.New("paste the token's Secret (a long id like 0f1e2d3c-…) that Proxmox showed when you created it")
+	}
+	return id + "=" + secret, nil
+}
+
+// checkToken asks Proxmox whether the token works and can back up guests.
+// It returns an error if Proxmox rejects the token, and a warning if it works
+// but lacks backup permissions (usually Privilege Separation left on).
+func (s *Server) checkToken(ctx context.Context, token string) (warning string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var perms map[string]map[string]int
+	if err := s.PVE.Do(ctx, pve.Auth{APIToken: token}, http.MethodGet, "/access/permissions", nil, &perms); err != nil {
+		var ae *pve.APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusUnauthorized {
+			return "", errors.New("Proxmox rejected this token. Check the Token ID and Secret, and that the token hasn't expired")
+		}
+		return "", fmt.Errorf("couldn't check the token with Proxmox: %w", err)
+	}
+	has := func(priv string) bool {
+		for _, p := range perms {
+			if p[priv] == 1 {
+				return true
+			}
+		}
+		return false
+	}
+	var missing []string
+	for _, priv := range []string{"VM.Audit", "VM.Backup"} {
+		if !has(priv) {
+			missing = append(missing, priv)
+		}
+	}
+	if len(missing) > 0 {
+		return "Saved, but this token can't back up guests yet (missing " + strings.Join(missing, ", ") + "). " +
+			"In Proxmox, edit the token and untick Privilege Separation, or grant it permissions under " +
+			"Datacenter → Permissions → Add → API Token Permission.", nil
+	}
+	return "", nil
 }
 
 func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -46,9 +113,21 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session)
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	if in.APIToken != "" && !strings.Contains(in.APIToken, "!") {
-		writeErr(w, http.StatusBadRequest, errors.New("API token must look like user@realm!tokenid=secret"))
-		return
+	var token, warning string
+	if in.APIToken != "" || in.TokenSecret != "" || (in.APITokenID != "" && in.APITokenID != s.settings("").APITokenID) {
+		id := in.APITokenID
+		if in.APIToken != "" {
+			id = in.APIToken
+		}
+		var err error
+		if token, err = parseToken(id, in.TokenSecret); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
+		if warning, err = s.checkToken(r.Context(), token); err != nil {
+			writeErr(w, http.StatusBadRequest, err)
+			return
+		}
 	}
 	err := s.Cfg.Update(func(c *config.Config) error {
 		if in.Node != "" {
@@ -60,8 +139,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session)
 		if in.DumpStorage != "" {
 			c.PVE.DumpStorage = in.DumpStorage
 		}
-		if in.APIToken != "" {
-			c.PVE.APIToken = strings.TrimSpace(in.APIToken)
+		if token != "" {
+			c.PVE.APIToken = token
 		}
 		return nil
 	})
@@ -69,7 +148,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session)
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.getSettings(w, r, nil)
+	writeJSON(w, http.StatusOK, s.settings(warning))
 }
 
 // ---- targets ----

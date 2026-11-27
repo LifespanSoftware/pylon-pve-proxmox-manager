@@ -85,7 +85,7 @@ export interface Overview {
   recentRuns: Run[]; week: { ok: number; failed: number; bytes: number }
 }
 
-export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string }
+export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string; apiTokenSecret?: string; warning?: string }
 
 export interface VzdumpOption { key: string; value: string }
 export interface OptionSpec { key: string; label: string; kind: 'int' | 'string' | 'path'; min?: number; max?: number; repeatable?: boolean; placeholder?: string; help: string }

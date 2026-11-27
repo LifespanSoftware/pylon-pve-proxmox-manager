@@ -67,7 +67,7 @@ Pylon listens on **https://<node>:8443** using the node's own certificate (`/etc
 
 Then, in Pylon:
 
-1. **Settings → API token.** Scheduled jobs run with nobody logged in, so they need a token. In Proxmox: *Datacenter → Permissions → API Tokens → Add* (for example `root@pam!pylon`, or a dedicated user with `VM.Audit`, `VM.Backup`, `Datastore.AllocateSpace`, and `VM.Allocate` for restores). Paste `user@realm!tokenid=secret`.
+1. **Settings → API token.** Scheduled jobs run with nobody logged in, so they need a token. In Proxmox go to *Datacenter → Permissions → API Tokens → Add*: **User** `root@pam`, **Token ID** `pylon` (just the short name; `root@pam!pylon` is rejected there), and **untick Privilege Separation**. Proxmox then shows the full Token ID (`root@pam!pylon`) and a Secret once. Paste both into Pylon's Settings; Pylon checks the token with Proxmox before saving it. To keep Privilege Separation on, grant the token `VM.Audit`, `VM.Backup`, `VM.Allocate` and `Datastore.AllocateSpace` under *Permissions → Add → API Token Permission*.
 2. **S3 Backups → S3 targets → Add.** Pick your provider, enter the bucket and keys, then click **Test connection**.
 3. **S3 Backups → Jobs → New backup job.** Choose guests, a schedule, retention and encryption. **If you generate an age key, save the private key**: Pylon shows it once and never stores it.
 
