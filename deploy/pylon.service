@@ -10,7 +10,10 @@ ExecStart=/usr/local/bin/pylon --data /var/lib/pylon $PYLON_ARGS
 Restart=on-failure
 RestartSec=5
 StateDirectory=pylon
-StateDirectoryMode=0700
+# 0711: passable but not listable. Unprivileged container backups run tar as
+# the container's mapped uid, which must reach vzdump's temp dir in here.
+# Secrets inside (config.json) are 0600.
+StateDirectoryMode=0711
 NoNewPrivileges=yes
 ProtectHome=yes
 PrivateTmp=yes

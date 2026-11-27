@@ -81,6 +81,15 @@ type Job struct {
 	Notes             string    `json:"notes,omitempty"`
 	// BandwidthMBps limits upload speed; 0 = unlimited.
 	BandwidthMBps int `json:"bandwidthMBps,omitempty"`
+	// Options are extra vzdump options (allowlisted, see backup.OptionSpecs).
+	Options []VzdumpOption `json:"options,omitempty"`
+}
+
+// VzdumpOption is one extra vzdump option, e.g. {Key: "ionice", Value: "7"}.
+// A list rather than a map because some options (exclude-path) repeat.
+type VzdumpOption struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
 }
 
 type Config struct {
@@ -160,7 +169,10 @@ func (s *Store) Update(fn func(c *Config) error) error {
 }
 
 func (s *Store) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	// 0711: others may pass through (unprivileged container backups run as a
+	// mapped uid that must reach vzdump's temp dir below) but not list it.
+	// The files in it are 0600.
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o711); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(s.cfg, "", "  ")

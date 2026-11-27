@@ -180,6 +180,30 @@ func (r *Runner) Get(id string) (*Run, bool) {
 	return nil, false
 }
 
+// Delete removes finished runs from the history. Running runs are kept.
+// It returns how many were removed.
+func (r *Runner) Delete(match func(*Run) bool) int {
+	r.mu.Lock()
+	kept := r.runs[:0]
+	n := 0
+	for _, x := range r.runs {
+		x.mu.Lock()
+		del := x.Status != "running" && match(x)
+		x.mu.Unlock()
+		if del {
+			n++
+			continue
+		}
+		kept = append(kept, x)
+	}
+	r.runs = kept
+	r.mu.Unlock()
+	if n > 0 {
+		r.save()
+	}
+	return n
+}
+
 func (r *Runner) Cancel(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -277,6 +301,9 @@ func (r *Runner) guests(ctx context.Context, job config.Job, auth pve.Auth, node
 
 func (r *Runner) runJob(ctx context.Context, run *Run, job config.Job, target config.Target, store *s3store.Store, auth pve.Auth, pc config.PVE) error {
 	run.logf("Job %q → s3://%s/%s (%s)", job.Name, target.Bucket, strings.Trim(target.Prefix, "/"), target.Endpoint)
+	if len(job.Options) > 0 {
+		run.logf("vzdump options: %s", strings.Join(optionArgs(job.Options), " "))
+	}
 	guests, err := r.guests(ctx, job, auth, pc.Node)
 	if err != nil {
 		return err
@@ -370,15 +397,16 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 	// --dumpdir stops vzdump from resolving a default storage ("local") and
 	// failing when that storage isn't configured for backups. Nothing is written
 	// there with --stdout except temporary files some modes need.
-	dumpdir := filepath.Join(r.DataDir, "vzdump-tmp")
-	if err := os.MkdirAll(dumpdir, 0o700); err != nil {
+	dumpdir, err := r.vzdumpTmp()
+	if err != nil {
 		fail(err)
 		return
 	}
 	args := append(argv[1:], strconv.Itoa(gr.VMID), "--stdout", "--mode", mode, "--compress", compress, "--dumpdir", dumpdir)
-	if compress == "zstd" {
+	if compress == "zstd" && !hasOption(job.Options, "zstd") {
 		args = append(args, "--zstd", "0") // 0 = half the cores
 	}
+	args = append(args, optionArgs(job.Options)...)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, argv[0], args...)
@@ -440,7 +468,7 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 				why = lastLine
 			}
 			if why != "" {
-				pw.CloseWithError(fmt.Errorf("vzdump failed: %s (%v)", why, waitErr))
+				pw.CloseWithError(fmt.Errorf("vzdump failed: %s (%v)", shortenVzdumpError(why), waitErr))
 			} else {
 				pw.CloseWithError(fmt.Errorf("vzdump failed: %w", waitErr))
 			}
@@ -662,6 +690,23 @@ func (r *Runner) restore(ctx context.Context, run *Run, gr *GuestResult, b s3sto
 	return nil
 }
 
+// vzdumpTmp returns vzdump's working directory. Backups of unprivileged
+// containers run tar as the container's mapped root (e.g. uid 100000), which
+// must be able to reach the temp dir vzdump creates in here, so every parent
+// needs execute permission for others. The data dir is 0711 (passable, not
+// listable); this dir is 0755 like /var/lib/vz/dump. Modes are set explicitly
+// because older Pylon versions created both as 0700.
+func (r *Runner) vzdumpTmp() (string, error) {
+	dir := filepath.Join(r.DataDir, "vzdump-tmp")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Chmod(r.DataDir, 0o711); err != nil {
+		return "", err
+	}
+	return dir, os.Chmod(dir, 0o755)
+}
+
 // stagingArea picks where a restore downloads its archive: a storage on this
 // node that accepts backups (so PVE can restore from "<storage>:backup/<file>")
 // and has a local path. Order: the configured storage, node-local ones, then
@@ -712,6 +757,26 @@ func (r *Runner) stagingArea(ctx context.Context, auth pve.Auth, pc config.PVE) 
 }
 
 // ---- helpers ----
+
+// vzdump puts the whole failing shell pipeline in its error ("command 'set -o
+// pipefail && lxc-usernsexec … tar … | zstd …' failed: exit code 2"). The full
+// text stays in the run log; the guest's error keeps just the shape of it.
+func shortenVzdumpError(msg string) string {
+	if i := strings.Index(msg, "command '"); i >= 0 {
+		if j := strings.LastIndex(msg, "' failed"); j > i {
+			cmd := msg[i+len("command '") : j]
+			tool := "command"
+			for _, t := range []string{"tar", "vma", "qemu", "rsync", "zstd", "gzip", "pigz", "lzop"} {
+				if strings.Contains(" "+cmd, " "+t+" ") {
+					tool = t
+					break
+				}
+			}
+			msg = msg[:i] + tool + " command failed" + msg[j+len("' failed"):]
+		}
+	}
+	return msg
+}
 
 type countingReader struct {
 	r io.Reader

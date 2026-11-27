@@ -1,9 +1,9 @@
 import { Fragment, useMemo, useState } from 'react'
 import { CloudUpload, ExternalLink, Play, Power, RotateCcw, Search, Server, Square } from 'lucide-react'
-import { api, Backup, pve, Resource, Target } from '../api'
+import { api, Backup, pve, Resource, Target, VzdumpOption } from '../api'
 import { useMe, useResources } from '../App'
 import { AreaChart, bytes, Card, Confirm, Drawer, duration, Empty, GuestIcon, Meter, Modal, pct, Segmented, Spinner, StatusBadge, Tags, useToast, usePoll, dateTime, Field } from '../ui'
-import { RestoreModal } from './Backups'
+import { OptionsEditor, RestoreModal } from './Backups'
 
 type Filter = 'all' | 'running' | 'stopped'
 
@@ -234,6 +234,7 @@ function BackupNowModal({ g, onClose }: { g: Resource; onClose: () => void }) {
   const targets = usePoll(() => api<Target[]>('/api/targets'), 0)
   const [targetId, setTargetId] = useState('')
   const [mode, setMode] = useState('snapshot')
+  const [options, setOptions] = useState<VzdumpOption[]>([])
   const [busy, setBusy] = useState(false)
   const tid = targetId || targets.data?.[0]?.id || ''
   return (
@@ -243,7 +244,7 @@ function BackupNowModal({ g, onClose }: { g: Resource; onClose: () => void }) {
         <button className="btn primary" disabled={!tid || busy} onClick={async () => {
           setBusy(true)
           try {
-            await api('/api/backup-now', { body: { targetId: tid, vmid: g.vmid, mode } })
+            await api('/api/backup-now', { body: { targetId: tid, vmid: g.vmid, mode, options } })
             toast('ok', `Backup of ${g.name} started. Follow it under Backup history.`)
             onClose()
           } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
@@ -260,6 +261,7 @@ function BackupNowModal({ g, onClose }: { g: Resource; onClose: () => void }) {
           <Field label="Mode" full hint="Snapshot keeps the guest running. Stop gives the most consistent backup. One-off backups are zstd-compressed, unencrypted and never pruned. Use a job for encryption and retention.">
             <Segmented value={mode} onChange={setMode} options={[{ value: 'snapshot', label: 'Snapshot' }, { value: 'suspend', label: 'Suspend' }, { value: 'stop', label: 'Stop' }]} />
           </Field>
+          <div className="full"><OptionsEditor value={options} onChange={setOptions} /></div>
         </div>
       )}
     </Modal>

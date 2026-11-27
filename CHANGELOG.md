@@ -9,6 +9,29 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-27
+
+### Added
+
+- Advanced vzdump options on backup jobs and on one-off "Back up to S3":
+  I/O priority, read limit, lock and stop wait, zstd and pigz threads,
+  excluded paths for containers, notes template, temp directory, fleecing and
+  performance settings. Options that would break streaming to S3 (such as
+  `--storage`, `--dumpdir` or `--script`) are rejected.
+- Backup history: delete a finished run from its row or its log window, and
+  "Delete failed" removes every failed run at once. A "Failed" filter shows
+  just those. Only the history entry is removed; nothing in S3 changes.
+
+### Fixed
+
+- Backups of unprivileged containers failed with "tar … failed: exit code 2".
+  vzdump runs tar as the container's mapped root user (e.g. uid 100000), which
+  couldn't get into Pylon's data directory. The directory is now passable but
+  not listable (0711); the files holding secrets stay readable by root only.
+  Existing installs are fixed on the first backup after updating.
+- A failed backup's error no longer includes vzdump's whole shell command
+  (e.g. "tar command failed: exit code 2"). The full text is still in the log.
+
 ## [0.1.1] - 2026-11-27
 
 ### Fixed
@@ -79,6 +102,7 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/tag/v0.1.0

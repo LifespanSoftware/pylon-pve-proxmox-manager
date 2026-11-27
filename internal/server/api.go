@@ -302,6 +302,12 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 			return
 		}
 	}
+	opts, err := backup.ValidateOptions(j.Options)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	j.Options = opts
 	switch j.Mode {
 	case "", "snapshot", "suspend", "stop":
 	default:
@@ -316,7 +322,7 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 	}
 	id := r.PathValue("id")
 	var saved config.Job
-	err := s.Cfg.Update(func(c *config.Config) error {
+	err = s.Cfg.Update(func(c *config.Config) error {
 		if _, ok := c.Target(j.TargetID); !ok {
 			return errors.New("choose an S3 target")
 		}
@@ -386,16 +392,28 @@ func (s *Server) runJob(w http.ResponseWriter, r *http.Request, ss *session) {
 // backupNow runs a one-off backup of a single guest without saving a job.
 func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) {
 	var in struct {
-		TargetID string `json:"targetId"`
-		VMID     int    `json:"vmid"`
-		Mode     string `json:"mode"`
+		TargetID string                `json:"targetId"`
+		VMID     int                   `json:"vmid"`
+		Mode     string                `json:"mode"`
+		Options  []config.VzdumpOption `json:"options"`
 	}
 	if err := decode(r, &in); err != nil || in.VMID == 0 {
 		writeErr(w, http.StatusBadRequest, errors.New("targetId and vmid required"))
 		return
 	}
+	switch in.Mode {
+	case "", "snapshot", "suspend", "stop":
+	default:
+		writeErr(w, http.StatusBadRequest, errors.New("mode must be snapshot, suspend or stop"))
+		return
+	}
+	opts, err := backup.ValidateOptions(in.Options)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	j := config.Job{ID: "", Name: fmt.Sprintf("Backup now: %d", in.VMID), TargetID: in.TargetID, VMIDs: []int{in.VMID},
-		Mode: in.Mode, Compress: "zstd"}
+		Mode: in.Mode, Compress: "zstd", Options: opts}
 	id, err := s.Run.StartJob(j, s.userAuth(ss), "manual", ss.user)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -429,6 +447,32 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *session) {
 		return
 	}
 	writeJSON(w, http.StatusOK, run)
+}
+
+// deleteRun removes one finished run from the history (not from S3).
+func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, _ *session) {
+	id := r.PathValue("id")
+	run, ok := s.Run.Get(id)
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("run not found"))
+		return
+	}
+	if run.Status == "running" {
+		writeErr(w, http.StatusConflict, errors.New("cancel the run before deleting it"))
+		return
+	}
+	s.Run.Delete(func(x *backup.Run) bool { return x.ID == id })
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// deleteFailedRuns removes every failed run (status "error") from the history.
+func (s *Server) deleteFailedRuns(w http.ResponseWriter, r *http.Request, _ *session) {
+	n := s.Run.Delete(func(x *backup.Run) bool { return x.Status == "error" })
+	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
+}
+
+func (s *Server) backupOptions(w http.ResponseWriter, r *http.Request, _ *session) {
+	writeJSON(w, http.StatusOK, backup.OptionSpecs)
 }
 
 func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, _ *session) {

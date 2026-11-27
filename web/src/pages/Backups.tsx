@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, Square, Trash2, XCircle } from 'lucide-react'
-import { api, Backup, Job, Manifest, Run, Target } from '../api'
+import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
+import { api, Backup, Job, Manifest, OptionSpec, Run, Target, VzdumpOption } from '../api'
 import { useMe, useResources } from '../App'
 import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
 
@@ -101,6 +101,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
                     <span className="badge">{j.compress}</span>
                     {(j.encryptRecipient || j.hasPassphrase) && <span className="badge accent"><Lock size={11} />encrypted</span>}
                     <span className="badge">{retentionText(j.retention)}</span>
+                    {!!j.options?.length && <span className="badge" title={j.options.map((o) => `--${o.key} ${o.value}`).join('\n')}><SlidersHorizontal size={11} />{j.options.length} vzdump option{j.options.length === 1 ? '' : 's'}</span>}
                   </div>
                   <div className="row small muted">
                     <span>Last: {lr ? `${ago(lr.started)} · ${(lr.guests || []).filter((g) => g.status === 'ok').length}/${(lr.guests || []).length} ok` : '—'}</span>
@@ -268,6 +269,7 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
           </Field>
         )}
         <Field full label="Notes"><input className="input" value={j.notes || ''} onChange={(e) => set({ notes: e.target.value })} placeholder="Saved with each backup's manifest" /></Field>
+        <div className="full"><OptionsEditor value={j.options || []} onChange={(options) => set({ options })} /></div>
       </div>
     </Modal>
   )
@@ -600,21 +602,27 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
 // =====================================================================
 
 function HistoryTab() {
+  const me = useMe()
+  const toast = useToast()
   const runs = usePoll(() => api<Run[]>('/api/runs'), 4000)
   const [open, setOpen] = useState<string | null>(null)
-  const [kind, setKind] = useState<'all' | 'backup' | 'restore'>('all')
-  const list = (runs.data || []).filter((r) => kind === 'all' || r.kind === kind)
+  const [kind, setKind] = useState<'all' | 'backup' | 'restore' | 'failed'>('all')
+  const [confirmFailed, setConfirmFailed] = useState(false)
+  const [del, setDel] = useState<Run | null>(null)
+  const list = (runs.data || []).filter((r) => kind === 'all' || (kind === 'failed' ? r.status === 'error' : r.kind === kind))
+  const failed = (runs.data || []).filter((r) => r.status === 'error').length
   return (
     <div className="stack">
-      <div className="row">
-        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }]} />
+      <div className="row wrap">
+        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
+        {me.admin && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
         <div className="spacer" />
         <RunTimeline runs={runs.data || []} />
       </div>
       <Card flush>
         {!runs.data ? <div className="card-body"><Spinner /></div> : list.length === 0 ? <Empty icon={<ListChecks size={20} />} title="Nothing has run yet" /> : (
           <table className="table">
-            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th></tr></thead>
+            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th>{me.admin && <th />}</tr></thead>
             <tbody>
               {list.map((r) => {
                 const g = r.guests || []
@@ -628,6 +636,11 @@ function HistoryTab() {
                     <td className="muted nowrap">{dateTime(r.started)}</td>
                     <td className="muted">{duration((end - Date.parse(r.started)) / 1000)}</td>
                     <td className="muted small">{r.trigger}{r.user ? ` · ${r.user}` : ''}</td>
+                    {me.admin && (
+                      <td className="actions" onClick={(e) => e.stopPropagation()}>
+                        {r.status !== 'running' && <button className="btn sm ghost icon danger" title="Delete from history" aria-label="Delete from history" onClick={() => setDel(r)}><Trash2 size={14} /></button>}
+                      </td>
+                    )}
                   </tr>
                 )
               })}
@@ -635,7 +648,17 @@ function HistoryTab() {
           </table>
         )}
       </Card>
-      {open && <RunModal id={open} onClose={() => setOpen(null)} />}
+      {open && <RunModal id={open} onClose={() => setOpen(null)} onDeleted={runs.reload} />}
+      {confirmFailed && (
+        <Confirm title={`Delete ${failed} failed run${failed === 1 ? '' : 's'}?`} danger confirm="Delete failed runs" onClose={() => setConfirmFailed(false)}
+          body="Removes failed runs and their logs from the history. Nothing in S3 is touched: a failed backup never leaves an archive behind."
+          onConfirm={async () => { const r = await api<{ deleted: number }>('/api/runs/delete-failed', { method: 'POST' }); toast('ok', `Deleted ${r.deleted} failed run${r.deleted === 1 ? '' : 's'}`); runs.reload() }} />
+      )}
+      {del && (
+        <Confirm title={`Delete “${del.jobName}” from history?`} danger confirm="Delete" onClose={() => setDel(null)}
+          body={<>Removes this run ({dateTime(del.started)}) and its log. {del.status === 'error' ? 'Nothing in S3 is touched.' : 'Backups it made stay in S3.'}</>}
+          onConfirm={async () => { await api(`/api/runs/${del.id}`, { method: 'DELETE' }); toast('ok', 'Run deleted'); runs.reload() }} />
+      )}
     </div>
   )
 }
@@ -653,14 +676,20 @@ function RunTimeline({ runs }: { runs: Run[] }) {
   )
 }
 
-export function RunModal({ id, onClose }: { id: string; onClose: () => void }) {
+export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () => void; onDeleted?: () => void }) {
   const run = usePoll(() => api<Run>(`/api/runs/${id}`), 1500, [id])
   const me = useMe()
+  const toast = useToast()
   const r = run.data
   return (
     <Modal wide title={r ? r.jobName : 'Run'} onClose={onClose} footer={
       <>
         {r?.status === 'running' && me.admin && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
+        {r && r.status !== 'running' && me.admin && (
+          <button className="btn danger" style={{ marginRight: 'auto' }} onClick={async () => {
+            try { await api(`/api/runs/${id}`, { method: 'DELETE' }); toast('ok', 'Run deleted'); onDeleted?.(); onClose() } catch (e: any) { toast('err', e.message) }
+          }}><Trash2 size={13} />Delete from history</button>
+        )}
         <button className="btn" onClick={onClose}>Close</button>
       </>
     }>
@@ -701,6 +730,62 @@ function LogView({ lines }: { lines: string[] }) {
         <div key={i} className={l.includes('✓') ? 'l-ok' : l.includes('ERROR') || l.includes('✗') ? 'l-err' : l.includes('▶') || l.includes('Job "') ? 'l-hd' : ''}>{l}</div>
       ))}
       {!lines.length && <span className="muted">No output yet…</span>}
+    </div>
+  )
+}
+
+// =====================================================================
+// vzdump options editor (jobs and one-off backups)
+// =====================================================================
+
+let specCache: Promise<OptionSpec[]> | null = null
+const loadSpecs = () => (specCache ??= api<OptionSpec[]>('/api/backup-options').catch((e) => { specCache = null; throw e }))
+
+export function OptionsEditor({ value, onChange }: { value: VzdumpOption[]; onChange: (v: VzdumpOption[]) => void }) {
+  const [specs, setSpecs] = useState<OptionSpec[]>([])
+  const [open, setOpen] = useState(value.length > 0)
+  useEffect(() => { loadSpecs().then(setSpecs).catch(() => {}) }, [])
+  const byKey = Object.fromEntries(specs.map((s) => [s.key, s]))
+  const used = new Set(value.map((o) => o.key))
+  const available = specs.filter((s) => s.repeatable || !used.has(s.key))
+  const setRow = (i: number, p: Partial<VzdumpOption>) => onChange(value.map((o, k) => (k === i ? { ...o, ...p } : o)))
+  const add = () => {
+    const next = available[0]
+    if (next) onChange([...value, { key: next.key, value: '' }])
+  }
+
+  if (!open) {
+    return (
+      <button type="button" className="btn sm ghost" onClick={() => { setOpen(true); if (!value.length) add() }}>
+        <SlidersHorizontal size={14} />Advanced vzdump options
+      </button>
+    )
+  }
+  return (
+    <div className="field">
+      <label>Advanced vzdump options</label>
+      <div className="hint" style={{ marginTop: -2 }}>Passed to vzdump for each guest. Only options that are safe with streaming to S3 can be set.</div>
+      <div className="stack" style={{ gap: 8, marginTop: 4 }}>
+        {value.map((o, i) => {
+          const spec = byKey[o.key]
+          return (
+            <div key={i}>
+              <div className="row">
+                <select className="select input" style={{ width: 230, flex: 'none' }} value={o.key} aria-label="Option"
+                  onChange={(e) => setRow(i, { key: e.target.value, value: '' })}>
+                  {specs.filter((s) => s.key === o.key || s.repeatable || !used.has(s.key)).map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+                </select>
+                <input className="input mono" value={o.value} aria-label={spec?.label || o.key}
+                  type={spec?.kind === 'int' ? 'number' : 'text'} min={spec?.min} max={spec?.max} placeholder={spec?.placeholder}
+                  onChange={(e) => setRow(i, { value: e.target.value })} />
+                <button type="button" className="btn ghost icon" title="Remove" aria-label="Remove option" onClick={() => onChange(value.filter((_, k) => k !== i))}><X size={15} /></button>
+              </div>
+              {spec && <div className="hint" style={{ marginTop: 4 }}><code>--{spec.key}</code> · {spec.help}</div>}
+            </div>
+          )
+        })}
+        <div><button type="button" className="btn sm" onClick={add} disabled={!available.length}><Plus size={13} />Add option</button></div>
+      </div>
     </div>
   )
 }

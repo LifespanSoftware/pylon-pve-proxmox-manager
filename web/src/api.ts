@@ -65,7 +65,7 @@ export interface Retention { keepLast: number; keepDaily: number; keepWeekly: nu
 export interface Job {
   id: string; name: string; enabled: boolean; schedule: string; targetId: string; vmids: number[]; all: boolean; exclude?: number[]
   mode: string; compress: string; encryptRecipient?: string; encryptPassphrase?: string; hasPassphrase?: boolean
-  retention: Retention; notes?: string; bandwidthMBps?: number; next?: string; lastRun?: Run
+  retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; next?: string; lastRun?: Run
 }
 
 export interface GuestResult { vmid: number; type: string; name: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
@@ -86,3 +86,6 @@ export interface Overview {
 }
 
 export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string }
+
+export interface VzdumpOption { key: string; value: string }
+export interface OptionSpec { key: string; label: string; kind: 'int' | 'string' | 'path'; min?: number; max?: number; repeatable?: boolean; placeholder?: string; help: string }
