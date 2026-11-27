@@ -1,0 +1,155 @@
+import { createContext, useContext, useEffect, useState } from 'react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, Server, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { api, Me, Resource, setUnauthorizedHandler, pve } from './api'
+import { Spinner, usePoll } from './ui'
+import Login from './pages/Login'
+import Dashboard from './pages/Dashboard'
+import Guests from './pages/Guests'
+import Storage from './pages/Storage'
+import Tasks from './pages/Tasks'
+import Backups from './pages/Backups'
+import Settings from './pages/Settings'
+
+export const MeCtx = createContext<Me>({ user: '', admin: false, node: '', version: '', demo: false })
+export const useMe = () => useContext(MeCtx)
+
+/** Cluster resources are shared by most pages; poll once at the top. */
+export const ResCtx = createContext<{ resources: Resource[]; reload: () => void }>({ resources: [], reload: () => {} })
+export const useResources = () => useContext(ResCtx)
+
+export function useRoute(): [string[], (to: string) => void] {
+  const parse = () => (location.hash.replace(/^#\/?/, '') || 'dashboard').split('/')
+  const [r, setR] = useState(parse)
+  useEffect(() => {
+    const f = () => setR(parse())
+    window.addEventListener('hashchange', f)
+    return () => window.removeEventListener('hashchange', f)
+  }, [])
+  return [r, (to: string) => (location.hash = '/' + to)]
+}
+
+function useTheme(): [string, () => void] {
+  const [t, setT] = useState(() => {
+    try { return localStorage.getItem('pylon-theme') || '' } catch { return '' }
+  })
+  useEffect(() => {
+    if (t) document.documentElement.dataset.theme = t
+    else delete document.documentElement.dataset.theme
+  }, [t])
+  const isDark = t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+  return [isDark ? 'dark' : 'light', () => {
+    const next = isDark ? 'light' : 'dark'
+    setT(next)
+    try { localStorage.setItem('pylon-theme', next) } catch { /* private mode */ }
+  }]
+}
+
+const NAV = [
+  { section: 'Datacenter' },
+  { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
+  { id: 'guests', label: 'Virtual machines', icon: Server, count: 'guests' },
+  { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'tasks', label: 'Tasks', icon: Activity },
+  { section: 'Protection' },
+  { id: 'backups', label: 'S3 Backups', icon: CloudUpload },
+  { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
+  { id: 'backups/history', label: 'Backup history', icon: ListChecks },
+  { section: 'System' },
+  { id: 'settings', label: 'Settings', icon: Cog },
+] as const
+
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings' }
+
+export default function App() {
+  const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [route, go] = useRoute()
+  const [theme, toggleTheme] = useTheme()
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setMe(null))
+    api<Me>('/api/me').then(setMe).catch(() => setMe(null))
+  }, [])
+
+  if (me === undefined) return <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><Spinner /></div>
+  if (me === null) return <Login onLogin={() => api<Me>('/api/me').then(setMe)} />
+
+  return (
+    <MeCtx.Provider value={me}>
+      <Shell route={route} go={go} theme={theme} toggleTheme={toggleTheme} onLogout={async () => { await api('/api/logout', { method: 'POST' }); setMe(null) }} />
+    </MeCtx.Provider>
+  )
+}
+
+function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; go: (to: string) => void; theme: string; toggleTheme: () => void; onLogout: () => void }) {
+  const me = useMe()
+  const res = usePoll(() => pve<Resource[]>('/cluster/resources'), 5000)
+  const resources = res.data || []
+  const guestCount = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).length
+  const page = route[0]
+  const current = route.join('/')
+
+  const isActive = (id: string) => {
+    if (id === 'backups') return page === 'backups' && (!route[1] || route[1] === 'jobs' || route[1] === 'targets')
+    return current === id || (id === page && !id.includes('/'))
+  }
+
+  let body
+  switch (page) {
+    case 'guests': body = <Guests selected={route[1]} go={go} />; break
+    case 'storage': body = <Storage />; break
+    case 'tasks': body = <Tasks />; break
+    case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
+    case 'settings': body = <Settings />; break
+    default: body = <Dashboard go={go} />
+  }
+
+  return (
+    <ResCtx.Provider value={{ resources, reload: res.reload }}>
+      <div className="app">
+        <nav className="sidebar" aria-label="Main">
+          <div className="brand">
+            <div className="brand-mark"><Zap size={17} color="#fff" /></div>
+            <div>Pylon<small>for Proxmox VE</small></div>
+          </div>
+          {NAV.map((n, i) =>
+            'section' in n ? (
+              <div className="nav-section" key={i}>{n.section}</div>
+            ) : (
+              <button key={n.id} className={`nav-item ${isActive(n.id) ? 'active' : ''}`} onClick={() => go(n.id)}>
+                <n.icon size={17} />
+                {n.label}
+                {'count' in n && guestCount > 0 && <span className="count">{guestCount}</span>}
+              </button>
+            ),
+          )}
+          <div className="sidebar-foot">
+            <button className="nav-item" onClick={toggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
+            <div className="user-chip">
+              <div className="avatar">{me.user.slice(0, 1).toUpperCase()}</div>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{me.user}</div>
+                <div style={{ fontSize: 11.5, color: '#717892' }}>{me.admin ? 'Administrator' : 'User'} · {me.node}</div>
+              </div>
+              <button className="btn ghost icon sm" style={{ color: 'inherit' }} onClick={onLogout} title="Log out" aria-label="Log out"><LogOut size={15} /></button>
+            </div>
+          </div>
+        </nav>
+        <div className="main">
+          <header className="topbar">
+            <div className="crumbs">
+              <Database size={15} />
+              <span>Datacenter</span>
+              <ChevronRight size={14} />
+              <b>{TITLES[page] || 'Overview'}</b>
+            </div>
+            <div className="spacer" />
+            {me.demo && <span className="badge accent">Demo mode · simulated cluster</span>}
+            {res.error && <span className="badge err">Proxmox unreachable</span>}
+            <span className="badge"><span className="dot ok" />{resources.filter((r) => r.type === 'node' && r.status === 'online').length} nodes online</span>
+          </header>
+          <main className="content">{body}</main>
+        </div>
+      </div>
+    </ResCtx.Provider>
+  )
+}

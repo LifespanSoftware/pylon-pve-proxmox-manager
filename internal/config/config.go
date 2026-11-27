@@ -1,0 +1,206 @@
+// Package config holds Pylon's persistent settings: how to reach Proxmox VE,
+// the S3 backup targets and the backup jobs. Everything lives in one JSON file
+// (mode 0600, because it holds S3 secrets) inside the data directory.
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+type PVE struct {
+	// URL of the PVE API, normally https://127.0.0.1:8006 when Pylon runs on the node.
+	URL string `json:"url"`
+	// InsecureTLS skips certificate checks (PVE ships a self-signed cert).
+	InsecureTLS bool `json:"insecureTLS"`
+	// API token used by the backup scheduler, which runs without a logged-in user.
+	// Format: USER@REALM!TOKENID=SECRET
+	APIToken string `json:"apiToken,omitempty"`
+	// Node is the name of the node this Pylon instance runs on. Backups run here.
+	Node string `json:"node"`
+	// DumpDir is where restores stage the archive before handing it to PVE.
+	DumpDir string `json:"dumpDir"`
+	// DumpStorage is the PVE storage id whose dump directory is DumpDir.
+	DumpStorage string `json:"dumpStorage"`
+	// VzdumpPath lets tests and demo mode swap the real binary.
+	VzdumpPath string `json:"vzdumpPath,omitempty"`
+}
+
+type Target struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Endpoint  string `json:"endpoint"` // host[:port], no scheme
+	Region    string `json:"region,omitempty"`
+	Bucket    string `json:"bucket"`
+	Prefix    string `json:"prefix,omitempty"`
+	AccessKey string `json:"accessKey"`
+	SecretKey string `json:"secretKey,omitempty"`
+	UseSSL    bool   `json:"useSSL"`
+	PathStyle bool   `json:"pathStyle"`
+	// StorageClass, e.g. STANDARD_IA or GLACIER_IR on AWS. Empty = provider default.
+	StorageClass string `json:"storageClass,omitempty"`
+	// PartSizeMB for multipart uploads. Default 64.
+	PartSizeMB int `json:"partSizeMB,omitempty"`
+}
+
+type Retention struct {
+	KeepLast    int `json:"keepLast"`
+	KeepDaily   int `json:"keepDaily"`
+	KeepWeekly  int `json:"keepWeekly"`
+	KeepMonthly int `json:"keepMonthly"`
+	KeepYearly  int `json:"keepYearly"`
+}
+
+func (r Retention) Empty() bool {
+	return r.KeepLast == 0 && r.KeepDaily == 0 && r.KeepWeekly == 0 && r.KeepMonthly == 0 && r.KeepYearly == 0
+}
+
+type Job struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Enabled  bool   `json:"enabled"`
+	Schedule string `json:"schedule"` // cron, 5 fields, e.g. "30 2 * * *"
+	TargetID string `json:"targetId"`
+	// Guests to back up. Empty with All=true means every guest on this node.
+	VMIDs    []int  `json:"vmids"`
+	All      bool   `json:"all"`
+	Exclude  []int  `json:"exclude,omitempty"`
+	Mode     string `json:"mode"`     // snapshot | suspend | stop
+	Compress string `json:"compress"` // zstd | gzip | lzo | none
+	// Encryption: an age public key (age1...) or a passphrase. Data is encrypted
+	// on the host before upload; S3 never sees plaintext.
+	EncryptRecipient  string    `json:"encryptRecipient,omitempty"`
+	EncryptPassphrase string    `json:"encryptPassphrase,omitempty"`
+	Retention         Retention `json:"retention"`
+	Notes             string    `json:"notes,omitempty"`
+	// BandwidthMBps limits upload speed; 0 = unlimited.
+	BandwidthMBps int `json:"bandwidthMBps,omitempty"`
+}
+
+type Config struct {
+	Listen  string   `json:"listen"`
+	PVE     PVE      `json:"pve"`
+	Targets []Target `json:"targets"`
+	Jobs    []Job    `json:"jobs"`
+	// SessionSecret signs session cookies.
+	SessionSecret string `json:"sessionSecret"`
+}
+
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	cfg  Config
+}
+
+func Defaults() Config {
+	return Config{
+		Listen: ":8443",
+		PVE: PVE{
+			URL:         "https://127.0.0.1:8006",
+			InsecureTLS: true,
+			DumpDir:     "/var/lib/vz/dump",
+			DumpStorage: "local",
+			VzdumpPath:  "vzdump",
+		},
+		Targets: []Target{},
+		Jobs:    []Job{},
+	}
+}
+
+// Open loads the config file, creating it with defaults if missing.
+func Open(path string) (*Store, error) {
+	s := &Store{path: path, cfg: Defaults()}
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		if h, err := os.Hostname(); err == nil {
+			s.cfg.PVE.Node = h
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if err := json.Unmarshal(b, &s.cfg); err != nil {
+			return nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	if s.cfg.SessionSecret == "" {
+		s.cfg.SessionSecret = NewID(32)
+	}
+	if s.cfg.Targets == nil {
+		s.cfg.Targets = []Target{}
+	}
+	if s.cfg.Jobs == nil {
+		s.cfg.Jobs = []Job{}
+	}
+	return s, s.saveLocked()
+}
+
+func (s *Store) Get() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return clone(s.cfg)
+}
+
+// Update applies fn to a copy of the config and persists it if fn succeeds.
+func (s *Store) Update(fn func(c *Config) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := clone(s.cfg)
+	if err := fn(&c); err != nil {
+		return err
+	}
+	s.cfg = c
+	return s.saveLocked()
+}
+
+func (s *Store) saveLocked() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func clone(c Config) Config {
+	b, _ := json.Marshal(c)
+	var out Config
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func NewID(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func (c Config) Target(id string) (Target, bool) {
+	for _, t := range c.Targets {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Target{}, false
+}
+
+func (c Config) Job(id string) (Job, bool) {
+	for _, j := range c.Jobs {
+		if j.ID == id {
+			return j, true
+		}
+	}
+	return Job{}, false
+}

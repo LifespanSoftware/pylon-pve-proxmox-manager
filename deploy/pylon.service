@@ -1,0 +1,18 @@
+[Unit]
+Description=Pylon - web UI and S3 backups for Proxmox VE
+After=network-online.target pveproxy.service
+Wants=network-online.target
+
+[Service]
+# Runs as root: vzdump needs it, and the node's TLS key in /etc/pve is root-only.
+ExecStart=/usr/local/bin/pylon --data /var/lib/pylon
+Restart=on-failure
+RestartSec=5
+StateDirectory=pylon
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

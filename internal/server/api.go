@@ -1,0 +1,506 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/config"
+	"github.com/pylon-ve/pylon/internal/pve"
+	"github.com/pylon-ve/pylon/internal/s3store"
+)
+
+// ---- settings ----
+
+type settingsView struct {
+	Node        string `json:"node"`
+	PVEURL      string `json:"pveUrl"`
+	InsecureTLS bool   `json:"insecureTLS"`
+	DumpDir     string `json:"dumpDir"`
+	DumpStorage string `json:"dumpStorage"`
+	HasAPIToken bool   `json:"hasApiToken"`
+	APITokenID  string `json:"apiTokenId"`
+	APIToken    string `json:"apiToken,omitempty"` // write-only
+}
+
+func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ *session) {
+	c := s.Cfg.Get().PVE
+	v := settingsView{Node: c.Node, PVEURL: c.URL, InsecureTLS: c.InsecureTLS, DumpDir: c.DumpDir,
+		DumpStorage: c.DumpStorage, HasAPIToken: c.APIToken != ""}
+	if i := strings.Index(c.APIToken, "="); i > 0 {
+		v.APITokenID = c.APIToken[:i]
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session) {
+	var in settingsView
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.APIToken != "" && !strings.Contains(in.APIToken, "!") {
+		writeErr(w, http.StatusBadRequest, errors.New("API token must look like user@realm!tokenid=secret"))
+		return
+	}
+	err := s.Cfg.Update(func(c *config.Config) error {
+		if in.Node != "" {
+			c.PVE.Node = in.Node
+		}
+		if in.DumpDir != "" {
+			c.PVE.DumpDir = in.DumpDir
+		}
+		if in.DumpStorage != "" {
+			c.PVE.DumpStorage = in.DumpStorage
+		}
+		if in.APIToken != "" {
+			c.PVE.APIToken = strings.TrimSpace(in.APIToken)
+		}
+		return nil
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.getSettings(w, r, nil)
+}
+
+// ---- targets ----
+
+type targetView struct {
+	config.Target
+	HasSecret bool `json:"hasSecret"`
+}
+
+func viewTarget(t config.Target) targetView {
+	v := targetView{Target: t, HasSecret: t.SecretKey != ""}
+	v.SecretKey = ""
+	return v
+}
+
+func (s *Server) listTargets(w http.ResponseWriter, r *http.Request, _ *session) {
+	out := []targetView{}
+	for _, t := range s.Cfg.Get().Targets {
+		out = append(out, viewTarget(t))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) {
+	var in config.Target
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	id := r.PathValue("id")
+	if in.Name == "" || in.Endpoint == "" || in.Bucket == "" || in.AccessKey == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name, endpoint, bucket and access key are required"))
+		return
+	}
+	var saved config.Target
+	err := s.Cfg.Update(func(c *config.Config) error {
+		if id == "" {
+			if in.SecretKey == "" {
+				return errors.New("secret key is required")
+			}
+			in.ID = config.NewID(6)
+			c.Targets = append(c.Targets, in)
+			saved = in
+			return nil
+		}
+		for i, t := range c.Targets {
+			if t.ID == id {
+				in.ID = id
+				if in.SecretKey == "" {
+					in.SecretKey = t.SecretKey
+				}
+				c.Targets[i] = in
+				saved = in
+				return nil
+			}
+		}
+		return errors.New("target not found")
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, viewTarget(saved))
+}
+
+func (s *Server) deleteTarget(w http.ResponseWriter, r *http.Request, _ *session) {
+	id := r.PathValue("id")
+	err := s.Cfg.Update(func(c *config.Config) error {
+		for _, j := range c.Jobs {
+			if j.TargetID == id {
+				return fmt.Errorf("target is used by job %q", j.Name)
+			}
+		}
+		for i, t := range c.Targets {
+			if t.ID == id {
+				c.Targets = append(c.Targets[:i], c.Targets[i+1:]...)
+				return nil
+			}
+		}
+		return errors.New("target not found")
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// testTarget accepts a full target (from the form). If it has an id and no
+// secret, the stored secret is used, so editing doesn't require re-typing it.
+func (s *Server) testTarget(w http.ResponseWriter, r *http.Request, _ *session) {
+	var in config.Target
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.ID != "" {
+		if t, ok := s.Cfg.Get().Target(in.ID); ok {
+			if in.Endpoint == "" { // test the saved target as-is
+				in = t
+			}
+			if in.SecretKey == "" {
+				in.SecretKey = t.SecretKey
+			}
+		}
+	}
+	st, err := s3store.New(in)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+		err = st.Test(ctx)
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) store(id string) (*s3store.Store, error) {
+	t, ok := s.Cfg.Get().Target(id)
+	if !ok {
+		return nil, errors.New("target not found")
+	}
+	return s3store.New(t)
+}
+
+func (s *Server) listBackups(w http.ResponseWriter, r *http.Request, _ *session) {
+	st, err := s.store(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	list, err := st.List(r.Context(), r.URL.Query().Get("node"))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	if list == nil {
+		list = []s3store.Backup{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) getManifest(w http.ResponseWriter, r *http.Request, _ *session) {
+	st, err := s.store(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	m, err := st.GetManifest(r.Context(), r.URL.Query().Get("key"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request, _ *session) {
+	st, err := s.store(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if err := st.Delete(r.Context(), r.URL.Query().Get("key")); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ---- jobs ----
+
+type jobView struct {
+	config.Job
+	HasPassphrase bool        `json:"hasPassphrase"`
+	Next          *time.Time  `json:"next,omitempty"`
+	LastRun       *backup.Run `json:"lastRun,omitempty"`
+}
+
+func (s *Server) viewJob(j config.Job, runs []*backup.Run) jobView {
+	v := jobView{Job: j, HasPassphrase: j.EncryptPassphrase != "", Next: s.Sched.Next(j.ID)}
+	v.EncryptPassphrase = ""
+	for _, r := range runs {
+		if r.JobID == j.ID && r.Kind == "backup" {
+			v.LastRun = r
+			break
+		}
+	}
+	return v
+}
+
+func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *session) {
+	runs := s.Run.Runs()
+	out := []jobView{}
+	for _, j := range s.Cfg.Get().Jobs {
+		out = append(out, s.viewJob(j, runs))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
+	var in struct {
+		config.Job
+		ClearEncryption bool `json:"clearEncryption"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	j := in.Job
+	j.Name = strings.TrimSpace(j.Name)
+	if j.Name == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("name is required"))
+		return
+	}
+	if j.Schedule != "" {
+		if err := backup.ValidateSchedule(j.Schedule); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("schedule: %w", err))
+			return
+		}
+	}
+	if !j.All && len(j.VMIDs) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("choose at least one guest, or all guests"))
+		return
+	}
+	if j.EncryptRecipient != "" {
+		if _, err := age.ParseX25519Recipient(strings.TrimSpace(j.EncryptRecipient)); err != nil {
+			writeErr(w, http.StatusBadRequest, errors.New("encryption key must be an age public key (age1…)"))
+			return
+		}
+	}
+	switch j.Mode {
+	case "", "snapshot", "suspend", "stop":
+	default:
+		writeErr(w, http.StatusBadRequest, errors.New("mode must be snapshot, suspend or stop"))
+		return
+	}
+	switch j.Compress {
+	case "", "zstd", "gzip", "lzo", "none":
+	default:
+		writeErr(w, http.StatusBadRequest, errors.New("bad compression"))
+		return
+	}
+	id := r.PathValue("id")
+	var saved config.Job
+	err := s.Cfg.Update(func(c *config.Config) error {
+		if _, ok := c.Target(j.TargetID); !ok {
+			return errors.New("choose an S3 target")
+		}
+		if id == "" {
+			j.ID = config.NewID(6)
+			c.Jobs = append(c.Jobs, j)
+			saved = j
+			return nil
+		}
+		for i, old := range c.Jobs {
+			if old.ID == id {
+				j.ID = id
+				if j.EncryptPassphrase == "" && !in.ClearEncryption {
+					j.EncryptPassphrase = old.EncryptPassphrase
+				}
+				if in.ClearEncryption {
+					j.EncryptPassphrase, j.EncryptRecipient = "", ""
+				}
+				c.Jobs[i] = j
+				saved = j
+				return nil
+			}
+		}
+		return errors.New("job not found")
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.Sched.Reload()
+	writeJSON(w, http.StatusOK, s.viewJob(saved, s.Run.Runs()))
+}
+
+func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request, _ *session) {
+	id := r.PathValue("id")
+	err := s.Cfg.Update(func(c *config.Config) error {
+		for i, j := range c.Jobs {
+			if j.ID == id {
+				c.Jobs = append(c.Jobs[:i], c.Jobs[i+1:]...)
+				return nil
+			}
+		}
+		return errors.New("job not found")
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s.Sched.Reload()
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) runJob(w http.ResponseWriter, r *http.Request, ss *session) {
+	j, ok := s.Cfg.Get().Job(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("job not found"))
+		return
+	}
+	id, err := s.Run.StartJob(j, s.userAuth(ss), "manual", ss.user)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"runId": id})
+}
+
+// backupNow runs a one-off backup of a single guest without saving a job.
+func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		TargetID string `json:"targetId"`
+		VMID     int    `json:"vmid"`
+		Mode     string `json:"mode"`
+	}
+	if err := decode(r, &in); err != nil || in.VMID == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("targetId and vmid required"))
+		return
+	}
+	j := config.Job{ID: "", Name: fmt.Sprintf("Backup now: %d", in.VMID), TargetID: in.TargetID, VMIDs: []int{in.VMID},
+		Mode: in.Mode, Compress: "zstd"}
+	id, err := s.Run.StartJob(j, s.userAuth(ss), "manual", ss.user)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"runId": id})
+}
+
+// userAuth gives the job the logged-in user's ticket. The API token is
+// preferred when set, because a ticket expires after two hours and a long
+// backup run outlives it.
+func (s *Server) userAuth(ss *session) pve.Auth {
+	if t := s.Cfg.Get().PVE.APIToken; t != "" {
+		return pve.Auth{APIToken: t}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ss.auth
+}
+
+// ---- runs ----
+
+func (s *Server) listRuns(w http.ResponseWriter, r *http.Request, _ *session) {
+	writeJSON(w, http.StatusOK, s.Run.Runs())
+}
+
+func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *session) {
+	run, ok := s.Run.Get(r.PathValue("id"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, errors.New("run not found"))
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, _ *session) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": s.Run.Cancel(r.PathValue("id"))})
+}
+
+func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in backup.RestoreOptions
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	id, err := s.Run.StartRestore(in, s.userAuth(ss), ss.user)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"runId": id})
+}
+
+// genKey makes a fresh age key pair. The private half is shown once, never stored.
+func (s *Server) genKey(w http.ResponseWriter, r *http.Request, _ *session) {
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"publicKey": id.Recipient().String(), "privateKey": id.String()})
+}
+
+// ---- overview ----
+
+func (s *Server) overview(w http.ResponseWriter, r *http.Request, _ *session) {
+	cfg := s.Cfg.Get()
+	runs := s.Run.Runs()
+	type jobHealth struct {
+		ID      string      `json:"id"`
+		Name    string      `json:"name"`
+		Enabled bool        `json:"enabled"`
+		Next    *time.Time  `json:"next,omitempty"`
+		LastRun *backup.Run `json:"lastRun,omitempty"`
+	}
+	jobs := []jobHealth{}
+	for _, j := range cfg.Jobs {
+		v := s.viewJob(j, runs)
+		jobs = append(jobs, jobHealth{ID: j.ID, Name: j.Name, Enabled: j.Enabled, Next: v.Next, LastRun: v.LastRun})
+	}
+	sort.Slice(jobs, func(a, b int) bool { return jobs[a].Name < jobs[b].Name })
+
+	var ok, failed, total int64
+	since := time.Now().Add(-7 * 24 * time.Hour)
+	for _, run := range runs {
+		if run.Kind != "backup" || run.Started.Before(since) {
+			continue
+		}
+		for _, g := range run.Guests {
+			switch g.Status {
+			case "ok":
+				ok++
+				total += g.Bytes
+			case "error":
+				failed++
+			}
+		}
+	}
+	recent := runs
+	if len(recent) > 8 {
+		recent = recent[:8]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"targets": len(cfg.Targets), "jobs": jobs, "recentRuns": recent,
+		"week": map[string]int64{"ok": ok, "failed": failed, "bytes": total},
+		"hasApiToken": cfg.PVE.APIToken != "",
+	})
+}

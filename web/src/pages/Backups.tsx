@@ -1,0 +1,706 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, Square, Trash2, XCircle } from 'lucide-react'
+import { api, Backup, Job, Manifest, Run, Target } from '../api'
+import { useMe, useResources } from '../App'
+import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
+
+export default function Backups({ tab, go }: { tab: string; go: (to: string) => void }) {
+  const tabs = [
+    { id: 'jobs', label: 'Jobs', icon: CalendarClock },
+    { id: 'targets', label: 'S3 targets', icon: Database },
+    { id: 'snapshots', label: 'Restore', icon: ArchiveRestore },
+    { id: 'history', label: 'History', icon: ListChecks },
+  ]
+  return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>S3 Backups</h1>
+          <p>vzdump streamed straight to object storage, optionally encrypted, pruned automatically</p>
+        </div>
+      </div>
+      <div className="tabs" role="tablist">
+        {tabs.map((t) => (
+          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => go(`backups/${t.id}`)}>
+            <t.icon size={15} />{t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'targets' ? <TargetsTab /> : tab === 'snapshots' ? <SnapshotsTab /> : tab === 'history' ? <HistoryTab /> : <JobsTab go={go} />}
+    </div>
+  )
+}
+
+// =====================================================================
+// Jobs
+// =====================================================================
+
+const emptyJob = (): Job => ({
+  id: '', name: '', enabled: true, schedule: '30 2 * * *', targetId: '', vmids: [], all: false, mode: 'snapshot', compress: 'zstd',
+  retention: { keepLast: 3, keepDaily: 7, keepWeekly: 4, keepMonthly: 6, keepYearly: 0 },
+})
+
+function JobsTab({ go }: { go: (to: string) => void }) {
+  const me = useMe()
+  const toast = useToast()
+  const jobs = usePoll(() => api<Job[]>('/api/jobs'), 5000)
+  const targets = usePoll(() => api<Target[]>('/api/targets'), 0)
+  const [edit, setEdit] = useState<Job | null>(null)
+  const [del, setDel] = useState<Job | null>(null)
+  const [log, setLog] = useState<string | null>(null)
+  const tname = (id: string) => targets.data?.find((t) => t.id === id)?.name || '—'
+
+  const run = async (j: Job) => {
+    try {
+      const r = await api<{ runId: string }>(`/api/jobs/${j.id}/run`, { method: 'POST' })
+      toast('ok', `“${j.name}” started`)
+      setLog(r.runId)
+      jobs.reload()
+    } catch (e: any) { toast('err', e.message) }
+  }
+
+  if (targets.data && targets.data.length === 0) {
+    return (
+      <Card>
+        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.admin && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
+          Backups go to any S3-compatible object store: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or your own MinIO.
+        </Empty>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <span className="muted">{jobs.data?.length ?? 0} jobs</span>
+        <div className="spacer" />
+        {me.admin && <button className="btn primary" onClick={() => setEdit({ ...emptyJob(), targetId: targets.data?.[0]?.id || '' })}><Plus size={15} />New backup job</button>}
+      </div>
+      {!jobs.data ? <Spinner /> : jobs.data.length === 0 ? (
+        <Card><Empty icon={<CalendarClock size={20} />} title="No backup jobs yet">Create a job to back up guests to S3 on a schedule.</Empty></Card>
+      ) : (
+        <div className="grid g2">
+          {jobs.data.map((j) => {
+            const lr = j.lastRun
+            const running = lr?.status === 'running'
+            return (
+              <div className="card" key={j.id}>
+                <div className="card-head">
+                  <div className="icon-tile"><CloudUpload size={16} /></div>
+                  <div style={{ minWidth: 0 }}>
+                    <h2 className="ellipsis">{j.name}</h2>
+                    <div className="small muted">{scheduleText(j.schedule)} → {tname(j.targetId)}</div>
+                  </div>
+                  <div className="spacer" />
+                  {!j.enabled ? <span className="badge">Disabled</span> : lr ? <RunBadge status={lr.status} /> : <span className="badge">Never run</span>}
+                </div>
+                <div className="card-body stack" style={{ gap: 12 }}>
+                  <div className="row wrap small" style={{ gap: 6 }}>
+                    <span className="badge">{j.all ? 'All guests' : `${j.vmids.length} guest${j.vmids.length === 1 ? '' : 's'}`}</span>
+                    <span className="badge">{j.mode}</span>
+                    <span className="badge">{j.compress}</span>
+                    {(j.encryptRecipient || j.hasPassphrase) && <span className="badge accent"><Lock size={11} />encrypted</span>}
+                    <span className="badge">{retentionText(j.retention)}</span>
+                  </div>
+                  <div className="row small muted">
+                    <span>Last: {lr ? `${ago(lr.started)} · ${(lr.guests || []).filter((g) => g.status === 'ok').length}/${(lr.guests || []).length} ok` : '—'}</span>
+                    <div className="spacer" />
+                    <span>{j.enabled && j.next ? `Next ${until(j.next)}` : ''}</span>
+                  </div>
+                  {me.admin && (
+                    <div className="row">
+                      <button className="btn sm primary" onClick={() => run(j)} disabled={running}>{running ? <Spinner /> : <Play size={13} />}Run now</button>
+                      {lr && <button className="btn sm" onClick={() => setLog(lr.id)}><FileText size={13} />Log</button>}
+                      <div className="spacer" />
+                      <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(j)}><Pencil size={14} /></button>
+                      <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(j)}><Trash2 size={14} /></button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {edit && <JobModal job={edit} targets={targets.data || []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); jobs.reload() }} />}
+      {del && <Confirm title={`Delete “${del.name}”?`} danger confirm="Delete job" body="The job stops running. Backups it already made stay in the bucket." onClose={() => setDel(null)}
+        onConfirm={async () => { await api(`/api/jobs/${del.id}`, { method: 'DELETE' }); toast('ok', 'Job deleted'); jobs.reload() }} />}
+      {log && <RunModal id={log} onClose={() => setLog(null)} />}
+    </div>
+  )
+}
+
+const SCHEDULES = [
+  { value: '30 2 * * *', label: 'Daily at 02:30' },
+  { value: '0 */6 * * *', label: 'Every 6 hours' },
+  { value: '0 * * * *', label: 'Hourly' },
+  { value: '0 3 * * 0', label: 'Weekly (Sunday 03:00)' },
+  { value: '0 4 1 * *', label: 'Monthly (1st, 04:00)' },
+  { value: '', label: 'Manual only' },
+]
+function scheduleText(s: string) {
+  return SCHEDULES.find((x) => x.value === s)?.label || (s ? `cron ${s}` : 'Manual only')
+}
+function retentionText(r: Job['retention']) {
+  const p = [r.keepLast && `${r.keepLast} last`, r.keepDaily && `${r.keepDaily}d`, r.keepWeekly && `${r.keepWeekly}w`, r.keepMonthly && `${r.keepMonthly}m`, r.keepYearly && `${r.keepYearly}y`].filter(Boolean)
+  return p.length ? 'keep ' + p.join(' · ') : 'keep all'
+}
+
+function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Target[]; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast()
+  const me = useMe()
+  const { resources } = useResources()
+  const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && r.node === me.node && !r.template).sort((a, b) => (a.vmid || 0) - (b.vmid || 0))
+  const [j, setJ] = useState<Job>(job)
+  const [custom, setCustom] = useState(!SCHEDULES.some((s) => s.value === job.schedule))
+  const [enc, setEnc] = useState<'none' | 'key' | 'pass'>(job.encryptRecipient ? 'key' : job.hasPassphrase ? 'pass' : 'none')
+  const [keypair, setKeypair] = useState<{ publicKey: string; privateKey: string } | null>(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const set = (p: Partial<Job>) => setJ((x) => ({ ...x, ...p }))
+  const setR = (k: keyof Job['retention'], v: string) => setJ((x) => ({ ...x, retention: { ...x.retention, [k]: Math.max(0, parseInt(v) || 0) } }))
+  const toggle = (id: number) => set({ vmids: j.vmids.includes(id) ? j.vmids.filter((x) => x !== id) : [...j.vmids, id] })
+
+  const save = async () => {
+    setBusy(true)
+    setErr('')
+    const body: any = { ...j }
+    if (enc === 'none') { body.encryptRecipient = ''; body.encryptPassphrase = ''; body.clearEncryption = true }
+    if (enc === 'key') body.encryptPassphrase = ''
+    if (enc === 'pass') body.encryptRecipient = ''
+    try {
+      await api(j.id ? `/api/jobs/${j.id}` : '/api/jobs', { method: j.id ? 'PUT' : 'POST', body })
+      toast('ok', j.id ? 'Job saved' : 'Job created')
+      onSaved()
+    } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal wide title={j.id ? `Edit “${job.name}”` : 'New backup job'} onClose={onClose} footer={
+      <>
+        <label className="check" style={{ marginRight: 'auto' }}><input type="checkbox" checked={j.enabled} onChange={(e) => set({ enabled: e.target.checked })} />Enabled</label>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" onClick={save} disabled={busy}>{busy && <Spinner />}{j.id ? 'Save job' : 'Create job'}</button>
+      </>
+    }>
+      {err && <Callout tone="err">{err}</Callout>}
+      <div className="form-grid">
+        <Field label="Name"><input className="input" value={j.name} onChange={(e) => set({ name: e.target.value })} placeholder="Nightly production" autoFocus /></Field>
+        <Field label="S3 target">
+          <select className="select input" value={j.targetId} onChange={(e) => set({ targetId: e.target.value })}>
+            {targets.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.bucket}</option>)}
+          </select>
+        </Field>
+        <Field label="Schedule" hint={custom ? 'Cron: minute hour day month weekday, in the server time zone.' : undefined}>
+          {custom ? (
+            <div className="row"><input className="input mono" value={j.schedule} onChange={(e) => set({ schedule: e.target.value })} placeholder="30 2 * * *" /><button className="btn" onClick={() => { setCustom(false); set({ schedule: '30 2 * * *' }) }}>Presets</button></div>
+          ) : (
+            <select className="select input" value={j.schedule} onChange={(e) => (e.target.value === 'custom' ? setCustom(true) : set({ schedule: e.target.value }))}>
+              {SCHEDULES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              <option value="custom">Custom cron…</option>
+            </select>
+          )}
+        </Field>
+        <Field label="Mode" hint="Snapshot keeps guests running.">
+          <Segmented value={j.mode} onChange={(v) => set({ mode: v })} options={[{ value: 'snapshot', label: 'Snapshot' }, { value: 'suspend', label: 'Suspend' }, { value: 'stop', label: 'Stop' }]} />
+        </Field>
+
+        <Field full label={`Guests on ${me.node}`} hint="Backups run on the node Pylon is installed on. Install Pylon on each node to cover the whole cluster.">
+          <div className="row wrap" style={{ marginBottom: 6 }}>
+            <label className="check"><input type="checkbox" checked={j.all} onChange={(e) => set({ all: e.target.checked })} />All guests on this node (new guests are picked up automatically)</label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, opacity: j.all ? 0.5 : 1 }}>
+            {guests.map((g) => {
+              const on = j.all ? !(j.exclude || []).includes(g.vmid!) : j.vmids.includes(g.vmid!)
+              return (
+                <label key={g.id} className="check card" style={{ padding: '7px 10px', borderColor: on ? 'var(--accent)' : undefined }}>
+                  <input type="checkbox" checked={on} onChange={() => j.all ? set({ exclude: on ? [...(j.exclude || []), g.vmid!] : (j.exclude || []).filter((x) => x !== g.vmid) }) : toggle(g.vmid!)} />
+                  <GuestIcon type={g.type} />
+                  <span className="ellipsis"><b>{g.vmid}</b> {g.name}</span>
+                </label>
+              )
+            })}
+          </div>
+        </Field>
+
+        <Field label="Compression">
+          <select className="select input" value={j.compress} onChange={(e) => set({ compress: e.target.value })}>
+            <option value="zstd">zstd (recommended)</option><option value="gzip">gzip</option><option value="lzo">lzo</option><option value="none">none</option>
+          </select>
+        </Field>
+        <Field label="Bandwidth limit" hint="MiB/s, 0 = unlimited">
+          <input className="input" type="number" min={0} value={j.bandwidthMBps || 0} onChange={(e) => set({ bandwidthMBps: parseInt(e.target.value) || 0 })} />
+        </Field>
+
+        <Field full label="Retention" hint="Same rules as Proxmox Backup Server. Older backups are deleted from the bucket after each run. All zeros keeps everything.">
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>
+            {(['keepLast', 'keepDaily', 'keepWeekly', 'keepMonthly', 'keepYearly'] as const).map((k) => (
+              <div key={k} className="field"><span className="small muted">{k.replace('keep', '')}</span><input className="input" type="number" min={0} value={j.retention[k]} onChange={(e) => setR(k, e.target.value)} /></div>
+            ))}
+          </div>
+        </Field>
+
+        <Field full label="Client-side encryption" hint="Encrypted with age on this host before upload. Your S3 provider only ever stores ciphertext.">
+          <Segmented value={enc} onChange={setEnc} options={[{ value: 'none', label: 'Off' }, { value: 'key', label: 'Public key (recommended)' }, { value: 'pass', label: 'Passphrase' }]} />
+        </Field>
+        {enc === 'key' && (
+          <Field full label="age public key" hint="Only the public key is stored. Keep the private key safe. Without it the backups can't be restored.">
+            <div className="row">
+              <input className="input mono" value={j.encryptRecipient || ''} onChange={(e) => set({ encryptRecipient: e.target.value })} placeholder="age1…" />
+              <button className="btn" onClick={async () => { const k = await api('/api/keys/generate', { method: 'POST' }); setKeypair(k); set({ encryptRecipient: k.publicKey }) }}><KeyRound size={14} />Generate</button>
+            </div>
+          </Field>
+        )}
+        {keypair && enc === 'key' && (
+          <div className="full">
+            <Callout tone="warn">
+              <b>Save this private key now.</b> It is shown only once and Pylon does not keep it. You need it to restore.
+              <div className="row" style={{ marginTop: 8 }}>
+                <div className="secret-box" style={{ flex: 1 }}>{keypair.privateKey}</div>
+                <button className="btn sm" onClick={() => navigator.clipboard?.writeText(keypair.privateKey)}><Copy size={13} />Copy</button>
+              </div>
+            </Callout>
+          </div>
+        )}
+        {enc === 'pass' && (
+          <Field full label="Passphrase" hint={job.hasPassphrase ? 'Leave blank to keep the current passphrase.' : 'Stored on this host so scheduled jobs can encrypt. Needed again to restore.'}>
+            <input className="input" type="password" value={j.encryptPassphrase || ''} onChange={(e) => set({ encryptPassphrase: e.target.value })} autoComplete="new-password" />
+          </Field>
+        )}
+        <Field full label="Notes"><input className="input" value={j.notes || ''} onChange={(e) => set({ notes: e.target.value })} placeholder="Saved with each backup's manifest" /></Field>
+      </div>
+    </Modal>
+  )
+}
+
+// =====================================================================
+// Targets
+// =====================================================================
+
+const PROVIDERS: { id: string; name: string; endpoint: string; region: string; useSSL: boolean; pathStyle: boolean; hint: string }[] = [
+  { id: 'aws', name: 'Amazon S3', endpoint: 's3.amazonaws.com', region: 'us-east-1', useSSL: true, pathStyle: false, hint: 'Use the bucket region, e.g. eu-west-2.' },
+  { id: 'r2', name: 'Cloudflare R2', endpoint: '<account-id>.r2.cloudflarestorage.com', region: 'auto', useSSL: true, pathStyle: true, hint: 'No egress fees. Create an R2 API token with Object Read & Write.' },
+  { id: 'b2', name: 'Backblaze B2', endpoint: 's3.us-west-004.backblazeb2.com', region: 'us-west-004', useSSL: true, pathStyle: false, hint: 'Use an application key ID and key. The endpoint is shown on the bucket page.' },
+  { id: 'wasabi', name: 'Wasabi', endpoint: 's3.eu-central-1.wasabisys.com', region: 'eu-central-1', useSSL: true, pathStyle: false, hint: 'Wasabi bills a 90-day minimum per object, so plan retention to match.' },
+  { id: 'minio', name: 'MinIO / self-hosted', endpoint: 'minio.lan:9000', region: 'us-east-1', useSSL: false, pathStyle: true, hint: 'Path-style addressing is usually needed for self-hosted servers.' },
+  { id: 'custom', name: 'Other S3-compatible', endpoint: '', region: '', useSSL: true, pathStyle: false, hint: '' },
+]
+
+function TargetsTab() {
+  const me = useMe()
+  const toast = useToast()
+  const targets = usePoll(() => api<Target[]>('/api/targets'), 0)
+  const [edit, setEdit] = useState<Target | null>(null)
+  const [del, setDel] = useState<Target | null>(null)
+  const [testing, setTesting] = useState('')
+
+  const test = async (t: Target) => {
+    setTesting(t.id)
+    try {
+      const r = await api('/api/targets/test', { body: { id: t.id } })
+      r.ok ? toast('ok', `${t.name}: connected, can read and write`) : toast('err', `${t.name}: ${r.error}`)
+    } finally { setTesting('') }
+  }
+
+  return (
+    <div className="stack">
+      <div className="row">
+        <span className="muted">{targets.data?.length ?? 0} targets</span>
+        <div className="spacer" />
+        {me.admin && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
+      </div>
+      {!targets.data ? <Spinner /> : targets.data.length === 0 ? (
+        <Card><Empty icon={<Database size={20} />} title="No S3 targets">Add an S3-compatible bucket to send backups to.</Empty></Card>
+      ) : (
+        <Card flush>
+          <table className="table">
+            <thead><tr><th>Name</th><th>Endpoint</th><th>Bucket / prefix</th><th>Access key</th><th /></tr></thead>
+            <tbody>
+              {targets.data.map((t) => (
+                <tr key={t.id}>
+                  <td><div className="guest-name"><div className="guest-icon"><Database size={15} /></div>{t.name}</div></td>
+                  <td className="mono muted">{t.useSSL ? 'https://' : 'http://'}{t.endpoint}</td>
+                  <td className="mono">{t.bucket}{t.prefix ? <span className="muted">/{t.prefix.replace(/^\/|\/$/g, '')}</span> : ''}</td>
+                  <td className="mono muted">{t.accessKey.slice(0, 6)}…</td>
+                  <td className="actions">
+                    <button className="btn sm" onClick={() => test(t)} disabled={testing === t.id}>{testing === t.id ? <Spinner /> : <CheckCircle2 size={13} />}Test</button>
+                    {me.admin && <>
+                      <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(t)}><Pencil size={14} /></button>
+                      <button className="btn sm ghost icon danger" title="Remove" onClick={() => setDel(t)}><Trash2 size={14} /></button>
+                    </>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+      {edit && <TargetModal target={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); targets.reload() }} />}
+      {del && <Confirm title={`Remove “${del.name}”?`} danger confirm="Remove target" body="Pylon forgets this bucket. Backups already in it are not deleted." onClose={() => setDel(null)}
+        onConfirm={async () => { try { await api(`/api/targets/${del.id}`, { method: 'DELETE' }); toast('ok', 'Target removed'); targets.reload() } catch (e: any) { toast('err', e.message) } }} />}
+    </div>
+  )
+}
+
+function TargetModal({ target, onClose, onSaved }: { target: Target; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast()
+  const [t, setT] = useState<Target>({ ...target, secretKey: '' })
+  const [provider, setProvider] = useState(target.id ? 'custom' : 'aws')
+  const [err, setErr] = useState('')
+  const [test, setTest] = useState<{ ok: boolean; error?: string } | null>(null)
+  const [busy, setBusy] = useState('')
+  const set = (p: Partial<Target>) => { setT((x) => ({ ...x, ...p })); setTest(null) }
+  const prov = PROVIDERS.find((p) => p.id === provider)!
+  const tRef = useRef(t)
+  tRef.current = t
+
+  useEffect(() => {
+    if (target.id) return
+    const p = PROVIDERS.find((x) => x.id === provider)!
+    const x0 = tRef.current
+    const presetName = !x0.name || PROVIDERS.some((q) => q.name === x0.name)
+    setT((x) => ({ ...x, endpoint: p.endpoint.includes('<') ? '' : p.endpoint, region: p.region, useSSL: p.useSSL, pathStyle: p.pathStyle, name: presetName ? (p.id !== 'custom' ? p.name : '') : x.name }))
+  }, [provider, target.id])
+
+  const doTest = async () => {
+    setBusy('test')
+    try { setTest(await api('/api/targets/test', { body: t })) } finally { setBusy('') }
+  }
+  const save = async () => {
+    setBusy('save')
+    setErr('')
+    try {
+      await api(t.id ? `/api/targets/${t.id}` : '/api/targets', { method: t.id ? 'PUT' : 'POST', body: t })
+      toast('ok', 'Target saved')
+      onSaved()
+    } catch (e: any) { setErr(e.message) } finally { setBusy('') }
+  }
+
+  return (
+    <Modal wide title={t.id ? `Edit ${target.name}` : 'Add S3 target'} onClose={onClose} footer={
+      <>
+        {test && (test.ok ? <span className="badge ok" style={{ marginRight: 'auto' }}><CheckCircle2 size={13} />Connected · read & write OK</span> : <span className="badge err ellipsis" style={{ marginRight: 'auto', maxWidth: 380 }} title={test.error}><XCircle size={13} />{test.error}</span>)}
+        <button className="btn" onClick={doTest} disabled={!!busy}>{busy === 'test' && <Spinner />}Test connection</button>
+        <button className="btn primary" onClick={save} disabled={!!busy}>{busy === 'save' && <Spinner />}Save</button>
+      </>
+    }>
+      {err && <Callout tone="err">{err}</Callout>}
+      {!t.id && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 8 }}>
+          {PROVIDERS.map((p) => (
+            <button key={p.id} type="button" className="card" onClick={() => setProvider(p.id)} style={{ padding: '10px 12px', textAlign: 'left', cursor: 'pointer', borderColor: provider === p.id ? 'var(--accent)' : undefined, boxShadow: provider === p.id ? '0 0 0 3px var(--accent-soft)' : undefined }}>
+              <b style={{ fontSize: 13 }}>{p.name}</b>
+            </button>
+          ))}
+        </div>
+      )}
+      {prov.hint && !t.id && <div className="small muted">{prov.hint}</div>}
+      <div className="form-grid">
+        <Field label="Display name"><input className="input" value={t.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+        <Field label="Endpoint" hint="Host and optional port, without https://"><input className="input mono" value={t.endpoint} onChange={(e) => set({ endpoint: e.target.value })} placeholder={prov.endpoint || 's3.example.com'} /></Field>
+        <Field label="Bucket"><input className="input mono" value={t.bucket} onChange={(e) => set({ bucket: e.target.value })} placeholder="my-proxmox-backups" /></Field>
+        <Field label="Prefix" hint="Optional folder inside the bucket"><input className="input mono" value={t.prefix || ''} onChange={(e) => set({ prefix: e.target.value })} placeholder="homelab" /></Field>
+        <Field label="Access key ID"><input className="input mono" value={t.accessKey} onChange={(e) => set({ accessKey: e.target.value })} autoComplete="off" /></Field>
+        <Field label="Secret access key" hint={target.hasSecret ? 'Leave blank to keep the saved secret.' : undefined}><input className="input mono" type="password" value={t.secretKey || ''} onChange={(e) => set({ secretKey: e.target.value })} autoComplete="new-password" /></Field>
+        <Field label="Region"><input className="input mono" value={t.region || ''} onChange={(e) => set({ region: e.target.value })} /></Field>
+        <Field label="Storage class" hint="e.g. STANDARD_IA. Blank = default"><input className="input mono" value={t.storageClass || ''} onChange={(e) => set({ storageClass: e.target.value })} /></Field>
+        <Field label="Multipart part size (MiB)" hint={`Largest backup ≈ ${bytes((t.partSizeMB || 64) * 1048576 * 10000, 0)} (S3 allows 10,000 parts). Each part is buffered in RAM.`}><input className="input" type="number" min={5} value={t.partSizeMB || 64} onChange={(e) => set({ partSizeMB: parseInt(e.target.value) || 64 })} /></Field>
+        <Field label="Connection">
+          <div className="stack" style={{ gap: 6, paddingTop: 4 }}>
+            <label className="check"><input type="checkbox" checked={t.useSSL} onChange={(e) => set({ useSSL: e.target.checked })} />Use HTTPS</label>
+            <label className="check"><input type="checkbox" checked={t.pathStyle} onChange={(e) => set({ pathStyle: e.target.checked })} />Path-style addressing</label>
+          </div>
+        </Field>
+      </div>
+    </Modal>
+  )
+}
+
+// =====================================================================
+// Restore / browse
+// =====================================================================
+
+function SnapshotsTab() {
+  const me = useMe()
+  const toast = useToast()
+  const { resources } = useResources()
+  const targets = usePoll(() => api<Target[]>('/api/targets'), 0)
+  const [tid, setTid] = useState('')
+  const target = tid || targets.data?.[0]?.id || ''
+  const list = usePoll(() => (target ? api<Backup[]>(`/api/targets/${target}/backups`) : Promise.resolve([])), 15000, [target])
+  const [restore, setRestore] = useState<Backup | null>(null)
+  const [info, setInfo] = useState<Backup | null>(null)
+  const [del, setDel] = useState<Backup | null>(null)
+  const [q, setQ] = useState('')
+
+  const groups = useMemo(() => {
+    const m = new Map<string, Backup[]>()
+    for (const b of list.data || []) {
+      const name = resources.find((r) => r.vmid === b.vmid && r.type === b.type)?.name || ''
+      if (q && !`${b.vmid} ${name} ${b.node}`.toLowerCase().includes(q.toLowerCase())) continue
+      const k = `${b.node}/${b.type}/${b.vmid}`
+      m.set(k, [...(m.get(k) || []), b])
+    }
+    return [...m.entries()].sort((a, b) => a[1][0].vmid - b[1][0].vmid)
+  }, [list.data, resources, q])
+  const total = (list.data || []).reduce((a, b) => a + b.size, 0)
+
+  if (targets.data && !targets.data.length) return <Card><Empty icon={<Database size={20} />} title="No S3 targets">Add a target to browse its backups.</Empty></Card>
+
+  return (
+    <div className="stack">
+      <div className="row wrap">
+        <select className="select input" style={{ width: 260 }} value={target} onChange={(e) => setTid(e.target.value)} aria-label="Target">
+          {(targets.data || []).map((t) => <option key={t.id} value={t.id}>{t.name} · {t.bucket}</option>)}
+        </select>
+        <input className="input" style={{ width: 220 }} placeholder="Filter by guest…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="spacer" />
+        <span className="muted small">{list.data?.length ?? 0} archives · {bytes(total)} in bucket</span>
+      </div>
+      {list.error && <Callout tone="err">{list.error}</Callout>}
+      {list.loading && !list.data ? <Spinner /> : groups.length === 0 ? (
+        <Card><Empty icon={<ArchiveRestore size={20} />} title="No backups in this bucket yet">Run a backup job and its archives appear here.</Empty></Card>
+      ) : groups.map(([k, items]) => {
+        const first = items[0]
+        const name = resources.find((r) => r.vmid === first.vmid && r.type === first.type)?.name
+        return (
+          <Card key={k} flush title={<span className="guest-name"><GuestIcon type={first.type} />{first.vmid} {name || <span className="muted">(not on cluster)</span>}</span>}
+            actions={<span className="small muted">{items.length} backup{items.length === 1 ? '' : 's'} · {bytes(items.reduce((a, b) => a + b.size, 0))} · from {first.node}</span>}>
+            <table className="table">
+              <tbody>
+                {items.map((b) => (
+                  <tr key={b.key}>
+                    <td style={{ width: 220 }}><b>{dateTime(b.time)}</b> <span className="muted small">{ago(b.time)}</span></td>
+                    <td className="mono muted small ellipsis" style={{ maxWidth: 360 }}>{b.key.split('/').pop()}</td>
+                    <td className="nowrap">{bytes(b.size)}</td>
+                    <td>{b.encrypted ? <span className="badge accent"><Lock size={11} />age</span> : <span className="badge">plain</span>}</td>
+                    <td className="actions">
+                      <button className="btn sm ghost icon" title="Details" onClick={() => setInfo(b)}><FileText size={14} /></button>
+                      {me.admin && <>
+                        <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>
+                        <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>
+                      </>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        )
+      })}
+      {restore && <RestoreModal backup={restore} targetId={target} onClose={() => setRestore(null)} />}
+      {info && <ManifestModal backup={info} targetId={target} onClose={() => setInfo(null)} />}
+      {del && <Confirm title="Delete this backup?" danger confirm="Delete from bucket" body={<>Permanently deletes <code>{del.key}</code> from S3. This can't be undone.</>} onClose={() => setDel(null)}
+        onConfirm={async () => { await api(`/api/targets/${target}/backups?key=${encodeURIComponent(del.key)}`, { method: 'DELETE' }); toast('ok', 'Backup deleted'); list.reload() }} />}
+    </div>
+  )
+}
+
+function ManifestModal({ backup, targetId, onClose }: { backup: Backup; targetId: string; onClose: () => void }) {
+  const m = usePoll(() => api<Manifest>(`/api/targets/${targetId}/manifest?key=${encodeURIComponent(backup.key)}`), 0)
+  return (
+    <Modal title="Backup details" onClose={onClose}>
+      <dl className="kv">
+        <dt>Object key</dt><dd>{backup.key}</dd>
+        <dt>Size</dt><dd>{bytes(backup.size)} ({backup.size.toLocaleString()} bytes)</dd>
+        <dt>Created</dt><dd>{new Date(backup.time).toLocaleString()}</dd>
+        <dt>Format</dt><dd>{backup.format}</dd>
+        {m.data && <>
+          <dt>Guest name</dt><dd>{m.data.guestName}</dd>
+          <dt>Job</dt><dd>{m.data.job || '–'}</dd>
+          <dt>Encryption</dt><dd>{m.data.encryption || 'none'}</dd>
+          <dt>SHA-256</dt><dd>{m.data.sha256}</dd>
+          <dt>Duration</dt><dd>{duration(m.data.durationSeconds)}</dd>
+          {m.data.notes && <><dt>Notes</dt><dd>{m.data.notes}</dd></>}
+          <dt>Pylon</dt><dd>{m.data.pylonVersion}</dd>
+        </>}
+      </dl>
+      {m.error && <div className="small muted">No manifest found ({m.error}).</div>}
+    </Modal>
+  )
+}
+
+export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; targetId: string; onClose: () => void }) {
+  const toast = useToast()
+  const { resources } = useResources()
+  const me = useMe()
+  const exists = resources.some((r) => r.vmid === backup.vmid && (r.type === 'qemu' || r.type === 'lxc'))
+  const nextFree = useMemo(() => {
+    const used = new Set(resources.map((r) => r.vmid))
+    let n = Math.max(100, backup.vmid + 1)
+    while (used.has(n)) n++
+    return n
+  }, [resources, backup.vmid])
+  const storages = resources.filter((r) => r.type === 'storage' && r.node === me.node && (r.content || '').match(/images|rootdir/))
+  const [mode, setMode] = useState<'new' | 'overwrite'>(exists ? 'new' : 'overwrite')
+  const [vmid, setVmid] = useState(exists ? nextFree : backup.vmid)
+  const [storage, setStorage] = useState('')
+  const [start, setStart] = useState(false)
+  const [unique, setUnique] = useState(true)
+  const [secret, setSecret] = useState('')
+  const [secretKind, setSecretKind] = useState<'key' | 'pass'>('key')
+  const [busy, setBusy] = useState(false)
+  const [runId, setRunId] = useState('')
+
+  if (runId) return <RunModal id={runId} onClose={onClose} />
+
+  const go = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ runId: string }>('/api/restore', {
+        body: {
+          targetId, key: backup.key, vmid: mode === 'overwrite' ? backup.vmid : vmid, storage, start, force: mode === 'overwrite' && exists,
+          unique: mode === 'new' && unique, identity: secretKind === 'key' ? secret : '', passphrase: secretKind === 'pass' ? secret : '',
+        },
+      })
+      setRunId(r.runId)
+    } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal title={`Restore ${backup.type === 'qemu' ? 'VM' : 'container'} ${backup.vmid}`} onClose={onClose} footer={
+      <>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className={`btn ${mode === 'overwrite' && exists ? 'danger solid' : 'primary'}`} onClick={go} disabled={busy || (backup.encrypted && !secret)}>{busy && <Spinner />}<RotateCcw size={14} />{mode === 'overwrite' && exists ? 'Overwrite and restore' : 'Restore'}</button>
+      </>
+    }>
+      <div className="callout"><CloudUpload size={17} /><div><b>{dateTime(backup.time)}</b> · {bytes(backup.size)} · <span className="mono small">{backup.key.split('/').pop()}</span></div></div>
+      <div className="form-grid">
+        <Field full label="Restore as">
+          <Segmented value={mode} onChange={setMode} options={[{ value: 'new', label: 'New guest' }, { value: 'overwrite', label: exists ? `Overwrite ${backup.vmid}` : `Original ID ${backup.vmid}` }]} />
+        </Field>
+        {mode === 'new' && <Field label="New VMID"><input className="input" type="number" value={vmid} onChange={(e) => setVmid(parseInt(e.target.value) || 0)} /></Field>}
+        <Field label="Target storage" hint="Where the disks go">
+          <select className="select input" value={storage} onChange={(e) => setStorage(e.target.value)}>
+            <option value="">Same as in backup</option>
+            {storages.map((s) => <option key={s.id} value={s.storage}>{s.storage} ({bytes((s.maxdisk || 0) - (s.disk || 0), 0)} free)</option>)}
+          </select>
+        </Field>
+        {backup.encrypted && (
+          <Field full label="Decryption" hint="Used only for this restore. It is not stored.">
+            <div className="row">
+              <Segmented value={secretKind} onChange={setSecretKind} options={[{ value: 'key', label: 'age private key' }, { value: 'pass', label: 'Passphrase' }]} />
+              <input className="input mono" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={secretKind === 'key' ? 'AGE-SECRET-KEY-1…' : 'passphrase'} autoComplete="off" />
+            </div>
+          </Field>
+        )}
+        <div className="full stack" style={{ gap: 6 }}>
+          <label className="check"><input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} />Start after restore</label>
+          {mode === 'new' && <label className="check"><input type="checkbox" checked={unique} onChange={(e) => setUnique(e.target.checked)} />Generate new MAC addresses (avoids conflicts with the original)</label>}
+        </div>
+      </div>
+      {mode === 'overwrite' && exists && <Callout tone="warn">Guest {backup.vmid} exists and will be <b>replaced</b>, disks included. Stop it first.</Callout>}
+      <div className="small muted">The archive downloads to {me.node}'s dump directory, PVE restores it, then the staged copy is deleted.</div>
+    </Modal>
+  )
+}
+
+// =====================================================================
+// History
+// =====================================================================
+
+function HistoryTab() {
+  const runs = usePoll(() => api<Run[]>('/api/runs'), 4000)
+  const [open, setOpen] = useState<string | null>(null)
+  const [kind, setKind] = useState<'all' | 'backup' | 'restore'>('all')
+  const list = (runs.data || []).filter((r) => kind === 'all' || r.kind === kind)
+  return (
+    <div className="stack">
+      <div className="row">
+        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }]} />
+        <div className="spacer" />
+        <RunTimeline runs={runs.data || []} />
+      </div>
+      <Card flush>
+        {!runs.data ? <div className="card-body"><Spinner /></div> : list.length === 0 ? <Empty icon={<ListChecks size={20} />} title="Nothing has run yet" /> : (
+          <table className="table">
+            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th></tr></thead>
+            <tbody>
+              {list.map((r) => {
+                const g = r.guests || []
+                const end = r.finished ? Date.parse(r.finished) : Date.now()
+                return (
+                  <tr key={r.id} className="clickable" onClick={() => setOpen(r.id)}>
+                    <td><div className="row">{r.kind === 'restore' ? <RotateCcw size={14} className="muted" /> : <CloudUpload size={14} className="muted" />}<b>{r.jobName}</b></div></td>
+                    <td><RunBadge status={r.status} /></td>
+                    <td className="muted">{g.filter((x) => x.status === 'ok').length}/{g.length}{g.some((x) => x.status === 'error') && <span style={{ color: 'var(--err)' }}> · {g.filter((x) => x.status === 'error').length} failed</span>}</td>
+                    <td className="muted">{bytes(g.reduce((a, x) => a + x.bytes, 0))}</td>
+                    <td className="muted nowrap">{dateTime(r.started)}</td>
+                    <td className="muted">{duration((end - Date.parse(r.started)) / 1000)}</td>
+                    <td className="muted small">{r.trigger}{r.user ? ` · ${r.user}` : ''}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </Card>
+      {open && <RunModal id={open} onClose={() => setOpen(null)} />}
+    </div>
+  )
+}
+
+function RunTimeline({ runs }: { runs: Run[] }) {
+  const last = runs.filter((r) => r.kind === 'backup').slice(0, 30).reverse()
+  if (!last.length) return null
+  return (
+    <div className="row small muted" title="Last 30 backup runs">
+      <span>Last {last.length} runs</span>
+      <div className="timeline">
+        {last.map((r) => <span key={r.id} className={r.status === 'ok' ? '' : r.status === 'running' ? 'running' : r.status === 'warning' ? 'warn' : 'err'} style={{ height: r.status === 'ok' ? 26 : 18 }} />)}
+      </div>
+    </div>
+  )
+}
+
+export function RunModal({ id, onClose }: { id: string; onClose: () => void }) {
+  const run = usePoll(() => api<Run>(`/api/runs/${id}`), 1500, [id])
+  const me = useMe()
+  const r = run.data
+  return (
+    <Modal wide title={r ? r.jobName : 'Run'} onClose={onClose} footer={
+      <>
+        {r?.status === 'running' && me.admin && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
+        <button className="btn" onClick={onClose}>Close</button>
+      </>
+    }>
+      {!r ? <Spinner /> : (
+        <>
+          <div className="row wrap"><RunBadge status={r.status} /><span className="muted small">Started {dateTime(r.started)} · {r.trigger}{r.user ? ` by ${r.user}` : ''}</span></div>
+          <div className="card">
+            <table className="table">
+              <tbody>
+                {(r.guests || []).map((g) => (
+                  <Fragment key={g.vmid}>
+                    <tr>
+                      <td><div className="guest-name"><GuestIcon type={g.type} />{g.vmid} {g.name}</div></td>
+                      <td>{g.status === 'running' ? <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />uploading</span> : <StatusBadge status={g.status} />}</td>
+                      <td className="muted">{bytes(g.bytes)}</td>
+                      <td className="muted">{g.durationSeconds ? duration(g.durationSeconds) : ''}</td>
+                      <td className="muted small">{g.pruned ? `${g.pruned} pruned` : ''}</td>
+                    </tr>
+                    {g.error && <tr><td colSpan={5} style={{ color: 'var(--err)', paddingTop: 0 }} className="small">{g.error}</td></tr>}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <LogView lines={r.log || []} />
+        </>
+      )}
+    </Modal>
+  )
+}
+
+function LogView({ lines }: { lines: string[] }) {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  useEffect(() => { if (el) el.scrollTop = el.scrollHeight }, [el, lines.length])
+  return (
+    <div className="log" ref={setEl}>
+      {lines.map((l, i) => (
+        <div key={i} className={l.includes('✓') ? 'l-ok' : l.includes('ERROR') || l.includes('✗') ? 'l-err' : l.includes('▶') || l.includes('Job "') ? 'l-hd' : ''}>{l}</div>
+      ))}
+      {!lines.length && <span className="muted">No output yet…</span>}
+    </div>
+  )
+}

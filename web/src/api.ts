@@ -1,0 +1,88 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public body?: any) {
+    super(message)
+  }
+}
+
+export let onUnauthorized: () => void = () => {}
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: any; form?: Record<string, any> } = {}): Promise<T> {
+  const headers: Record<string, string> = { 'X-Pylon': '1' }
+  let body: BodyInit | undefined
+  if (opts.form) {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(opts.form)) if (v !== undefined && v !== '') p.set(k, String(v))
+    body = p
+    headers['Content-Type'] = 'application/x-www-form-urlencoded'
+  } else if (opts.body !== undefined) {
+    body = JSON.stringify(opts.body)
+    headers['Content-Type'] = 'application/json'
+  }
+  const res = await fetch(path, { method: opts.method || (body ? 'POST' : 'GET'), headers, body, credentials: 'same-origin' })
+  const text = await res.text()
+  let json: any = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    /* not json */
+  }
+  if (res.status === 401 && !path.startsWith('/api/login')) onUnauthorized()
+  if (!res.ok) {
+    const msg = json?.error || json?.message || (json?.errors ? Object.values(json.errors).join('; ') : '') || res.statusText
+    throw new ApiError(res.status, String(msg).trim(), json)
+  }
+  return json as T
+}
+
+/** Calls the Proxmox API through Pylon's proxy and unwraps `data`. */
+export async function pve<T = any>(path: string, opts: { method?: string; form?: Record<string, any> } = {}): Promise<T> {
+  const r = await api<{ data: T }>('/api/pve' + path, { method: opts.method, form: opts.form })
+  return r?.data
+}
+
+// ---------- types ----------
+export interface Me { user: string; admin: boolean; node: string; version: string; demo: boolean }
+
+export interface Resource {
+  id: string; type: 'qemu' | 'lxc' | 'node' | 'storage'; node: string; vmid?: number; name?: string; status: string
+  storage?: string; plugintype?: string; content?: string; shared?: number; tags?: string
+  cpu?: number; maxcpu?: number; mem?: number; maxmem?: number; disk?: number; maxdisk?: number; uptime?: number
+  template?: number; netin?: number; netout?: number
+}
+
+export interface Task { upid: string; node: string; type: string; id: string; user: string; starttime: number; endtime?: number; status?: string }
+
+export interface Target {
+  id: string; name: string; endpoint: string; region?: string; bucket: string; prefix?: string; accessKey: string
+  secretKey?: string; useSSL: boolean; pathStyle: boolean; storageClass?: string; partSizeMB?: number; hasSecret?: boolean
+}
+
+export interface Retention { keepLast: number; keepDaily: number; keepWeekly: number; keepMonthly: number; keepYearly: number }
+
+export interface Job {
+  id: string; name: string; enabled: boolean; schedule: string; targetId: string; vmids: number[]; all: boolean; exclude?: number[]
+  mode: string; compress: string; encryptRecipient?: string; encryptPassphrase?: string; hasPassphrase?: boolean
+  retention: Retention; notes?: string; bandwidthMBps?: number; next?: string; lastRun?: Run
+}
+
+export interface GuestResult { vmid: number; type: string; name: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
+
+export interface Run {
+  id: string; kind: 'backup' | 'restore'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
+  started: string; finished?: string; status: 'running' | 'ok' | 'warning' | 'error'; guests: GuestResult[] | null; log?: string[]
+}
+
+export interface Backup { key: string; node: string; type: string; vmid: number; time: string; size: number; encrypted: boolean; format: string }
+
+export interface Manifest { key: string; sha256: string; size: number; guestName: string; notes?: string; job?: string; node: string; encryption?: string; created: string; durationSeconds: number; pylonVersion: string }
+
+export interface Overview {
+  targets: number; hasApiToken: boolean
+  jobs: { id: string; name: string; enabled: boolean; next?: string; lastRun?: Run }[]
+  recentRuns: Run[]; week: { ok: number; failed: number; bytes: number }
+}
+
+export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string }
