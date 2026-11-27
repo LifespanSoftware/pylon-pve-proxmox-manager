@@ -76,6 +76,28 @@ Then, in Pylon:
 
 Config lives in `/var/lib/pylon/config.json` (mode 0600; it holds S3 secrets) and run history in `/var/lib/pylon/runs.json`.
 
+## Releases
+
+Push a version tag and GitHub Actions builds, tests and publishes a release with Linux amd64 and arm64 tarballs (binary, `install.sh`, systemd unit, README) and a `SHA256SUMS` file:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+A tag with a hyphen (`v0.2.0-rc1`) is published as a pre-release. To build without publishing, run the **Release** workflow by hand from the Actions tab; the tarballs are attached to the run. `make dist` builds the same tarballs locally.
+
+On a node, install from a release:
+
+```bash
+curl -fsSLO https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/download/v0.1.0/pylon-v0.1.0-linux-amd64.tar.gz
+```
+
+```bash
+tar xzf pylon-v0.1.0-linux-amd64.tar.gz && ./pylon-v0.1.0-linux-amd64/install.sh
+```
+
+Replace `v0.1.0` with the release you want; `SHA256SUMS` on the release page has the checksums.
+
 ## Development
 
 Needs Go 1.24+ (it fetches the toolchain pinned in `go.mod` automatically) and Node 20+.

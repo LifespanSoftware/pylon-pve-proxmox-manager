@@ -1,7 +1,7 @@
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all web build test demo dev clean
+.PHONY: all web build binaries release dist test demo dev clean
 
 all: web build
 
@@ -11,10 +11,26 @@ web:
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/pylon ./cmd/pylon
 
-# Static binary for Proxmox VE hosts (Debian, amd64)
-release: web
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/pylon-linux-amd64 ./cmd/pylon
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/pylon-linux-arm64 ./cmd/pylon
+ARCHES := amd64 arm64
+
+# Static Linux binaries for Proxmox VE hosts. Needs the UI built first (make web).
+binaries:
+	@for arch in $(ARCHES); do \
+	  echo "building linux/$$arch $(VERSION)"; \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" -o bin/pylon-linux-$$arch ./cmd/pylon || exit 1; \
+	done
+
+release: web binaries
+
+# Release tarballs (binary + installer + systemd unit + README) and SHA256SUMS in dist/
+dist: binaries
+	rm -rf dist && mkdir -p dist
+	@for arch in $(ARCHES); do \
+	  d=pylon-$(VERSION)-linux-$$arch; mkdir -p dist/$$d; \
+	  cp bin/pylon-linux-$$arch deploy/install.sh deploy/pylon.service README.md dist/$$d/; \
+	  tar -C dist -czf dist/$$d.tar.gz $$d && rm -rf dist/$$d; \
+	done
+	cd dist && sha256sum *.tar.gz > SHA256SUMS
 
 test:
 	go vet ./...
@@ -30,4 +46,4 @@ dev:
 	cd web && npm run dev
 
 clean:
-	rm -rf bin internal/server/dist/assets internal/server/dist/index.html internal/server/dist/favicon.svg
+	rm -rf bin dist internal/server/dist/assets internal/server/dist/index.html internal/server/dist/favicon.svg

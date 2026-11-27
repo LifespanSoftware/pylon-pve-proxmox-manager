@@ -1,0 +1,74 @@
+name: Release
+
+# Push a tag like v0.1.0 to build and publish a release.
+# Run it by hand (Actions → Release → Run workflow) to build without publishing;
+# the tarballs are then attached to the run as an artifact.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe needs tags for the version string
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web UI
+        run: make web
+
+      - name: Test
+        run: make test
+
+      - name: Build binaries and tarballs
+        run: make dist
+
+      - name: Smoke-test the amd64 binary
+        run: |
+          ./bin/pylon-linux-amd64 version
+          ./bin/pylon-linux-amd64 --demo --data "$RUNNER_TEMP/pylon" &
+          for i in $(seq 1 20); do curl -fsS http://localhost:8080/ >/dev/null && break; sleep 0.5; done
+          curl -fsS http://localhost:8080/ | grep -q '<div id="root">'
+          kill %1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pylon-dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pylon-dist
+          path: dist
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags="--generate-notes --verify-tag"
+          case "$TAG" in *-*) flags="$flags --prerelease";; esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Pylon $TAG" $flags
