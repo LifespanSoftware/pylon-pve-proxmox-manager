@@ -9,6 +9,18 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-27
+
+### Fixed
+
+- Manual backups ("Run now", "Back up to S3") failed with "no matching guests
+  on node …" once an API token without permissions was saved, because they
+  listed guests with the token. They now run with the logged-in user's own
+  Proxmox login. Scheduled jobs still use the token, and restores prefer it.
+- "No matching guests" now says why: the token or account can't see any guests
+  (with the Privilege Separation fix), the guest is on another node, it's a
+  template, it's excluded in the job, or it doesn't exist.
+
 ## [0.2.1] - 2026-11-27
 
 ### Fixed
@@ -120,7 +132,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.1.0...v0.1.1

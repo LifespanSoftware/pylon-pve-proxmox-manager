@@ -460,7 +460,7 @@ func (s *Server) runJob(w http.ResponseWriter, r *http.Request, ss *session) {
 		writeErr(w, http.StatusNotFound, errors.New("job not found"))
 		return
 	}
-	id, err := s.Run.StartJob(j, s.userAuth(ss), "manual", ss.user)
+	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.user)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -493,7 +493,7 @@ func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) 
 	}
 	j := config.Job{ID: "", Name: fmt.Sprintf("Backup now: %d", in.VMID), TargetID: in.TargetID, VMIDs: []int{in.VMID},
 		Mode: in.Mode, Compress: "zstd", Options: opts}
-	id, err := s.Run.StartJob(j, s.userAuth(ss), "manual", ss.user)
+	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.user)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -501,16 +501,22 @@ func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) 
 	writeJSON(w, http.StatusOK, map[string]string{"runId": id})
 }
 
-// userAuth gives the job the logged-in user's ticket. The API token is
-// preferred when set, because a ticket expires after two hours and a long
-// backup run outlives it.
-func (s *Server) userAuth(ss *session) pve.Auth {
-	if t := s.Cfg.Get().PVE.APIToken; t != "" {
-		return pve.Auth{APIToken: t}
-	}
+// sessionAuth is the logged-in user's own Proxmox ticket. Manual backups use
+// it: they act as the person who clicked, and only call the API at the start
+// (to list guests), well inside the ticket's two-hour life.
+func (s *Server) sessionAuth(ss *session) pve.Auth {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return ss.auth
+}
+
+// restoreAuth prefers the API token: a restore calls Proxmox after the whole
+// archive has downloaded, which can take longer than a ticket lasts.
+func (s *Server) restoreAuth(ss *session) pve.Auth {
+	if t := s.Cfg.Get().PVE.APIToken; t != "" {
+		return pve.Auth{APIToken: t}
+	}
+	return s.sessionAuth(ss)
 }
 
 // ---- runs ----
@@ -564,7 +570,7 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := s.Run.StartRestore(in, s.userAuth(ss), ss.user)
+	id, err := s.Run.StartRestore(in, s.restoreAuth(ss), ss.user)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return

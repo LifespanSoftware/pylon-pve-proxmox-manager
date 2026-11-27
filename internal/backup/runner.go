@@ -296,7 +296,57 @@ func (r *Runner) guests(ctx context.Context, job config.Job, auth pve.Auth, node
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].VMID < out[j].VMID })
+	if len(out) == 0 {
+		return nil, noGuestsError(res, job, auth, node)
+	}
 	return out, nil
+}
+
+// noGuestsError explains why a job matched nothing, which is almost always
+// one of: the credentials can't see any guests (an API token with Privilege
+// Separation on), the guest lives on another node, or it no longer exists.
+func noGuestsError(res []pve.Resource, job config.Job, auth pve.Auth, node string) error {
+	who := "your Proxmox account"
+	if auth.APIToken != "" {
+		id := auth.APIToken
+		if i := strings.Index(id, "="); i > 0 {
+			id = id[:i]
+		}
+		who = "the API token " + id
+	}
+	if len(res) == 0 {
+		msg := fmt.Sprintf("Proxmox returned no guests to %s, so it lacks permission to see them (VM.Audit)", who)
+		if auth.APIToken != "" {
+			msg += ". Usually the token was created with Privilege Separation ticked: in Proxmox, edit it under " +
+				"Datacenter → Permissions → API Tokens and untick it, or grant the token permissions"
+		}
+		return errors.New(msg)
+	}
+	if job.All {
+		return fmt.Errorf("no guests on node %s to back up (Pylon backs up guests on the node it runs on)", node)
+	}
+	var problems []string
+	for _, id := range job.VMIDs {
+		found := false
+		for _, g := range res {
+			if g.VMID != id {
+				continue
+			}
+			found = true
+			switch {
+			case g.Node != node:
+				problems = append(problems, fmt.Sprintf("guest %d is on node %s; Pylon on %s only backs up its own guests (install Pylon on %s too)", id, g.Node, node, g.Node))
+			case g.Template == 1:
+				problems = append(problems, fmt.Sprintf("guest %d is a template, which isn't backed up", id))
+			default:
+				problems = append(problems, fmt.Sprintf("guest %d is excluded in this job", id))
+			}
+		}
+		if !found {
+			problems = append(problems, fmt.Sprintf("guest %d doesn't exist, or %s can't see it", id, who))
+		}
+	}
+	return errors.New(strings.Join(problems, "; "))
 }
 
 func (r *Runner) runJob(ctx context.Context, run *Run, job config.Job, target config.Target, store *s3store.Store, auth pve.Auth, pc config.PVE) error {

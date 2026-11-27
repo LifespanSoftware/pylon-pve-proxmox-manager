@@ -234,8 +234,12 @@ func (p *PVE) Handler() http.Handler {
 			data(w, nil)
 			return
 		}
-		if strings.Contains(authz, "!privsep=") && path == "/access/permissions" {
-			data(w, map[string]any{})
+		if strings.Contains(authz, "!privsep=") && (path == "/access/permissions" || path == "/cluster/resources") {
+			if path == "/access/permissions" {
+				data(w, map[string]any{})
+			} else {
+				data(w, []any{}) // a token without VM.Audit sees no guests
+			}
 			return
 		}
 
