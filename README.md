@@ -139,6 +139,10 @@ internal/demo/        simulated PVE API, fake vzdump, in-memory S3
 web/                  React + TypeScript UI (Vite)
 ```
 
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md). Next up: testing against a real Proxmox VE in CI, backup verification and test restores, notifications, then **multi-node and multi-cluster support** (one UI and scheduler with a lightweight agent on each node), several targets per job, immutable backups and deduplication.
+
 ## Limitations (honest list)
 
 - **Full backups every run.** There is no deduplication or incrementals like Proxmox Backup Server; each run uploads a full compressed archive. Retention keeps the storage bill in check. PBS 4 added S3-backed datastores as a technology preview; Pylon is for when you want S3 backups without running a PBS server.

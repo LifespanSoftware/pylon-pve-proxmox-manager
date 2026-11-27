@@ -1,0 +1,219 @@
+# Pylon roadmap
+
+A suggested plan, not a promise. It is ordered by what makes Pylon safer to
+rely on first, then what makes it more useful. Sizes are rough: **S** is a day
+or two, **M** about a week, **L** several weeks.
+
+Pylon is at v0.3.0. The first real-node run turned up four bugs in a single
+evening: `local` storage without backup content, unprivileged container
+permissions, Proxmox's Token ID format, and a token without permissions. All
+were things the simulated cluster couldn't catch, which shapes the first
+section.
+
+## Now: trust the backups
+
+These come before features. A backup tool is only as good as the restores you
+have actually done.
+
+### Test against a real Proxmox VE in CI · M
+Every release so far was tested against a fake PVE API and a fake `vzdump`.
+Run the end-to-end suite against a real PVE instead: nested PVE in a VM on a CI
+runner (or the self-hosted Proxmox runner), with one VM, one unprivileged
+container and a MinIO bucket. It should back up, restore to a new VMID and boot
+both guests, and it should block a release if anything fails. This would have
+caught every bug found on the first real node.
+
+### Confirm the restore staging name on real PVE · S
+v0.3.0 stages restores as `vzdump-qemu-101-<date>-pylon-restore-<id>.vma.zst`.
+PVE should accept it (it reads the `vzdump-<type>-<vmid>-` prefix and the
+format extension), but that hasn't been checked on a real node. If PVE rejects
+it, go back to the plain name inside a Pylon-only subfolder of `dump/`. Until
+CI covers it, this needs one manual restore.
+
+### Backup verification · M
+A scheduled "verify" job per target. It downloads each new archive (or a
+random sample), checks the SHA-256 against the manifest, decrypts it if it's
+encrypted, and checks the archive structure (`vma verify`, or `tar -t` for
+containers) without restoring. Results show on the Overview: "last verified 2
+days ago". It catches bucket corruption, a lost encryption key, or truncated
+uploads before you need the backup.
+
+### Scheduled test restores · M
+Optionally restore the latest backup of chosen guests to a scratch VMID on a
+schedule, check it starts (or that its disks attach), then delete it. This is
+the only real proof that a backup works. It needs a "sandbox" storage and VMID
+range in Settings, and it must never touch real guests.
+
+### Notifications · S–M
+Pylon currently reports failures only in its own UI. Add the PVE notification
+system (so failures go wherever PVE already sends mail or webhooks), plus
+direct email, webhook, ntfy and Gotify. Report failed runs, partial runs, a
+job that hasn't succeeded in N days, a target that's unreachable, and a token
+that can't see guests.
+
+### Pick the part size automatically · S
+Today the default 64 MiB part size caps a single backup at about 625 GiB
+(10,000 parts), and a bigger guest fails at the end. Pylon knows the guest's
+disk size before it starts, so it can choose a part size that fits (rounded up
+to a power of two and capped by available memory), or refuse up front with a
+clear message.
+
+## Next: multiple nodes and clusters
+
+The biggest structural change. Today Pylon shows the whole cluster but can
+only back up guests on the node it's installed on, because `vzdump --stdout`
+has to run where the guest lives. Each node needs its own Pylon, and each has
+its own UI, jobs and history.
+
+### Goals
+1. **One UI for a whole cluster.** Every node's guests, jobs, runs and backups
+   in one place, with backups running wherever the guest is.
+2. **One UI for several clusters and standalone hosts.** For example a home
+   lab plus a remote box, each its own PVE "datacenter".
+3. **Jobs that follow guests.** If a VM migrates from pve1 to pve2, its next
+   backup runs on pve2 without editing the job.
+4. **No new single point of failure for backups.** If the node with the UI is
+   down, backups on the other nodes still run.
+
+### Options considered
+
+| Approach | How it works | Verdict |
+|---|---|---|
+| **A. Hub + node agents** | One Pylon runs as the *hub* (UI, config, scheduler). Every node runs the same binary in *agent* mode, which only runs vzdump and streams to S3. The hub tells agents what to back up. | **Recommended.** Clean split, keeps streaming, works for clusters and standalone hosts. |
+| B. Peer Pylons sharing config | Every node runs a full Pylon; config is shared through `/etc/pve` (pmxcfs, already replicated in a cluster), and each node runs jobs for its own guests. | Good for a single cluster, with no new component. But it doesn't extend to several clusters, and the UI on each node is still separate. Useful as a stepping stone. |
+| C. SSH from one node | One Pylon SSHes to other nodes to run `vzdump --stdout` and pipes the stream back. | Simple, but every backup's bytes cross the hub's network twice, and it needs root SSH keys. No. |
+| D. PVE API vzdump to a shared storage, then upload | Use the PVE API to dump to NFS, then upload from there. | Loses streaming (needs space the size of the guest) and doubles I/O. No. |
+
+### Recommended design (A, with B's config trick for clusters)
+
+- **Roles:** `pylon --role hub` (today's Pylon) and `pylon --role agent`.
+  It's the same binary and the same installer, which asks which role. A
+  single-node setup is just a hub with a built-in agent, which is how it works
+  today.
+- **Pairing:** the hub shows a one-time pairing code. Running
+  `pylon-agent pair <hub-url> <code>` on a node swaps keys, and from then on
+  they talk over **mutual TLS** with pinned certificates. Agents make an
+  outbound connection to the hub, so nodes behind NAT (the remote box) work
+  without opening ports.
+- **What runs where:**
+  - The hub owns the jobs, schedules, retention, history, UI and S3 target
+    settings.
+  - When a job fires, the hub asks PVE where each guest is right now (which
+    handles migrations) and sends "back up 210 to target X with these options"
+    to that node's agent.
+  - The agent runs vzdump, encrypts, uploads straight to S3, and streams
+    progress and logs back. Backup data never passes through the hub.
+- **Secrets:** each agent needs S3 credentials and the age *public* key, never
+  a private key. Use per-agent S3 keys scoped to the job's prefix where the
+  provider supports it (AWS IAM, R2 tokens, MinIO policies), so a compromised
+  node can't read or delete another node's backups.
+- **Clusters and datacenters:** the hub stores several *datacenters*, each
+  with a PVE API URL and token. The UI gets a datacenter switcher and an "All"
+  view. Guest IDs are only unique within a cluster, so everything is keyed by
+  `datacenter/vmid`, and the bucket layout gains a datacenter prefix:
+  `<prefix>/<datacenter>/<node>/<type>/<vmid>/…`. Existing backups stay
+  readable as datacenter `default`.
+- **Hub down:** agents keep a copy of their own jobs and run them on schedule,
+  then report back when the hub returns. Alternatively, inside one cluster,
+  store hub config in `/etc/pve/pylon/` so any node can take over as hub
+  (option B's trick).
+- **Restores** run on the agent of the node you restore to, so you can
+  restore a pve1 backup onto pve2.
+- **Upgrades:** the hub and agents check versions when they connect. The hub
+  refuses agents too old for the protocol and offers to update them (agents
+  already self-update via `pylon-update`).
+
+### Steps
+1. **Refactor (M):** split the runner into "plan" (hub) and "execute"
+   (agent) behind an interface, with the in-process agent as the default. No
+   behaviour change.
+2. **Agent role and pairing (L):** mTLS, outbound connection, job dispatch,
+   progress and log streaming.
+3. **Guest placement (S):** resolve the node at run time, so jobs follow
+   migrations.
+4. **Multiple datacenters (M):** config, datacenter switcher, keyed IDs,
+   bucket layout with migration of old keys.
+5. **Hub-down behaviour (M):** cached jobs on agents, then report-back.
+
+## Next: backup features
+
+### Several targets per job (3-2-1) · M
+Send one backup to two buckets (e.g. R2 and a local MinIO), or copy each new
+archive from one target to another after upload. Retention is set per target.
+
+### Immutable backups (S3 Object Lock) · M
+Write archives with Object Lock retention (compliance or governance mode) on
+providers that support it (AWS, Wasabi, B2, MinIO), so ransomware or a leaked
+key can't delete them early. Retention pruning has to respect lock dates.
+
+### Incremental or deduplicated backups · L
+The biggest cost saving: today every run uploads a full archive. Options are
+chunked, content-defined deduplication of the vzdump stream (restic- or
+kopia-style, with only new chunks uploaded), or using PBS's own chunk format.
+This needs a careful design for restores (rebuild the stream from chunks) and
+garbage collection.
+
+### File-level restore · M–L
+Get single files back without a full restore. Containers are tar archives, so
+Pylon can browse and extract from the stream. VMs need the VMA format
+unpacked and a disk image mounted read-only, which is harder and should come
+second.
+
+### Restore without staging space · M
+Containers may restore straight from a stream (`pct restore` from stdin), and
+VMA from stdin with `qmrestore -`, decompressing on the fly. That removes the
+need for free space the size of the archive in `dump/`. Needs checking on real
+PVE.
+
+### Backup windows and throttling by time · S
+Only run between set hours, and use a lower upload limit during working
+hours. Postpone a job that would overlap with the window ending.
+
+### Cost and growth estimates · S
+Show each target's size per guest and its growth over time. Estimate the
+monthly cost from the provider's price per GB and the retention settings.
+
+### Pre/post hooks · S (careful)
+Run commands before and after a guest's backup (e.g. flush a database). This
+runs as root, so it must be limited to scripts in a root-owned folder on the
+node and never typed into the UI.
+
+## Later: the wider UI
+
+These move Pylon closer to replacing day-to-day use of the stock UI.
+
+- **In-app console (M):** proxy noVNC and xterm.js through Pylon instead of
+  opening port 8006.
+- **Snapshots (S):** list, take, roll back and delete VM and container
+  snapshots.
+- **Create and edit guests (L):** a VM and container wizard (ISO and template
+  pickers, disks, network), and editing CPU, memory and disks.
+- **Migration and HA (M):** migrate guests between nodes and show HA state
+  (most useful once multi-node lands).
+- **Storage and network views (M):** read-only first, editing later.
+- **Roles in Pylon (M):** separate "can run backups", "can restore" and "can
+  change targets" rights, mapped to PVE privileges, instead of "Sys.Modify
+  means everything".
+- **Audit log (S):** who changed a job or target, started a restore, or
+  deleted history or backups.
+- **Persistent sessions (S):** keep people logged in across Pylon restarts
+  (sessions are in memory today, so every update logs everyone out).
+- **Prometheus metrics (S):** backup age, size, duration and failures per
+  guest, for Grafana alerting.
+- **Encryption key tools (S):** key fingerprint per backup in the manifest, a
+  "which key do I need" check, and key rotation for new backups.
+
+## Housekeeping
+
+- **Supported versions (S):** test and state the supported PVE versions (8.x
+  and 9.x) and S3 providers, and add a compatibility table to the README.
+- **Toolchain (S):** `go.mod` needs Go 1.26 because of dependency minimums;
+  pin dependency versions that build on the Go in Debian stable, or document
+  the toolchain download.
+- **Packaging (M):** a `.deb` and an apt repository, so Pylon updates with the
+  rest of the node (`apt upgrade`), as an alternative to `pylon-update`.
+- **Security review (M):** have someone else review auth, the PVE proxy,
+  CSRF, secret storage and the update path before calling it 1.0.
+- **1.0 criteria:** real-PVE CI green, verification and notifications
+  shipped, multi-node agents shipped, security review done, and at least a
+  month of real nightly backups with successful scheduled test restores.
