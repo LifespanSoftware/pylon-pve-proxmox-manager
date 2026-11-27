@@ -1,27 +1,76 @@
 name: Release
 
-# Push a tag like v0.1.0 to build and publish a release.
-# Run it by hand (Actions → Release → Run workflow) to build without publishing;
-# the tarballs are then attached to the run as an artifact.
+# Releases are automatic: add a "## [x.y.z] - date" section to CHANGELOG.md and
+# push it to main. If tag vx.y.z doesn't exist yet, this builds, tests, creates
+# the tag and publishes the GitHub release with that section as its notes.
+#
+# Also runs when a v* tag is pushed by hand, and can be run from the Actions tab
+# to build without publishing (tarballs are attached to the run).
 on:
   push:
+    branches: [main]
+    paths: [CHANGELOG.md]
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  build:
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # git describe needs tags for the version string
+          fetch-depth: 0
 
-      - name: Check CHANGELOG has an entry for this tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: scripts/changelog-notes.sh "$GITHUB_REF_NAME" > /dev/null
+      - name: Decide version and whether to publish
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          publish=false
+          case "$GITHUB_REF" in
+            refs/tags/v*)
+              tag=$GITHUB_REF_NAME
+              publish=true ;;
+            *)
+              if [ "$GITHUB_EVENT_NAME" = push ]; then
+                tag=v$(scripts/changelog-notes.sh --latest)
+                if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                  echo "$tag is already tagged; nothing to release."
+                else
+                  publish=true
+                fi
+              else
+                tag=$(git describe --tags --always)-manual
+              fi ;;
+          esac
+          if [ "$publish" = true ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; nothing to publish."
+            publish=false
+          fi
+          if [ "$publish" = true ]; then
+            scripts/changelog-notes.sh "$tag" >/dev/null   # fail early if notes are missing
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "### $tag — publish: $publish" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
@@ -40,11 +89,11 @@ jobs:
         run: make test
 
       - name: Build binaries and tarballs
-        run: make dist
+        run: make dist VERSION="$TAG"
 
       - name: Smoke-test the amd64 binary
         run: |
-          ./bin/pylon-linux-amd64 version
+          test "$(./bin/pylon-linux-amd64 version)" = "pylon $TAG"
           ./bin/pylon-linux-amd64 --demo --data "$RUNNER_TEMP/pylon" &
           for i in $(seq 1 20); do curl -fsS http://localhost:8080/ >/dev/null && break; sleep 0.5; done
           curl -fsS http://localhost:8080/ | grep -q '<div id="root">'
@@ -57,11 +106,13 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plan, build]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -70,13 +121,13 @@ jobs:
           name: pylon-dist
           path: dist
 
-      - name: Create GitHub release
+      - name: Create tag and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
           scripts/changelog-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
-          flags="--verify-tag"
-          case "$TAG" in *-*) flags="$flags --prerelease";; esac
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Pylon $TAG" \
-            --notes-file "$RUNNER_TEMP/notes.md" $flags
+          flags=""
+          case "$TAG" in *-*) flags="--prerelease";; esac
+          # --target creates the tag on this commit if it doesn't exist yet.
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Pylon $TAG" --notes-file "$RUNNER_TEMP/notes.md" $flags

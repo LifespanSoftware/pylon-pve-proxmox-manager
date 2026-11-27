@@ -1,0 +1,12 @@
+[Unit]
+Description=Check for Pylon updates daily
+
+[Timer]
+# Away from the default 02:30 backup job; randomised so a cluster's nodes
+# don't all restart at once.
+OnCalendar=*-*-* 05:15
+RandomizedDelaySec=45m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

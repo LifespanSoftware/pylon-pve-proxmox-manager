@@ -27,10 +27,12 @@ dist: binaries
 	rm -rf dist && mkdir -p dist
 	@for arch in $(ARCHES); do \
 	  d=pylon-$(VERSION)-linux-$$arch; mkdir -p dist/$$d; \
-	  cp bin/pylon-linux-$$arch deploy/install.sh deploy/pylon.service README.md dist/$$d/; \
+	  cp bin/pylon-linux-$$arch deploy/install.sh deploy/pylon.service deploy/pylon-update.sh \
+	     deploy/pylon-update.service deploy/pylon-update.timer README.md CHANGELOG.md dist/$$d/; \
 	  tar -C dist -czf dist/$$d.tar.gz $$d && rm -rf dist/$$d; \
 	done
-	cd dist && sha256sum *.tar.gz > SHA256SUMS
+	cp deploy/install.sh dist/install.sh
+	cd dist && sha256sum *.tar.gz install.sh > SHA256SUMS
 
 test:
 	go vet ./...

@@ -54,19 +54,15 @@ Open http://localhost:8080 and log in as `root` / `demo`. Demo mode simulates a 
 
 ## Install on a Proxmox VE node
 
-```bash
-make release
-```
+On the node, as root:
 
 ```bash
-scp bin/pylon-linux-amd64 deploy/install.sh deploy/pylon.service root@pve1:/root/pylon/
+curl -fsSL https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/latest/download/install.sh | sh
 ```
 
-```bash
-ssh root@pve1 /root/pylon/install.sh
-```
+The installer downloads the latest release for the node's CPU (amd64 or arm64), checks it against `SHA256SUMS`, installs it as a systemd service and turns on automatic updates. Add `-s -- --no-auto-update` after `sh` to skip automatic updates, or `-s -- --version v0.1.0` to pin a version. You can also run `./install.sh` from an extracted release tarball.
 
-Pylon listens on **https://<node>:8443** using the node's own certificate (`/etc/pve/local/pve-ssl.pem`). If the Proxmox firewall is on, allow TCP 8443.
+Pylon listens on **https://<node>:8443** using the node's own certificate (`/etc/pve/local/pve-ssl.pem`). If the Proxmox firewall is on, allow TCP 8443. Extra server flags go in `PYLON_ARGS` in `/etc/default/pylon`.
 
 Then, in Pylon:
 
@@ -76,27 +72,41 @@ Then, in Pylon:
 
 Config lives in `/var/lib/pylon/config.json` (mode 0600; it holds S3 secrets) and run history in `/var/lib/pylon/runs.json`.
 
+### Automatic updates
+
+A systemd timer (`pylon-update.timer`) runs `pylon-update` once a day at a random time between 05:15 and 06:00, away from the default 02:30 backup. It:
+
+- installs the latest **stable** release only (never pre-releases) and never downgrades;
+- verifies the download against the release's `SHA256SUMS` before installing anything;
+- **waits** if a backup or restore is running, and tries again the next day;
+- restarts Pylon and checks it answers; if not, it **rolls back** to the previous version and skips that release until a newer one is out.
+
+Run it yourself any time:
+
+```bash
+pylon-update --check
+```
+
+```bash
+pylon-update
+```
+
+`--version v0.1.0` installs (or rolls back to) a specific release and `--force` retries one that failed. Logs are in `journalctl -u pylon-update`. Turn automatic updates off with `systemctl disable --now pylon-update.timer`.
+
 ## Releases
 
-Add a section for the version to [CHANGELOG.md](CHANGELOG.md) (it becomes the release notes), then push a version tag. GitHub Actions builds, tests and publishes a release with Linux amd64 and arm64 tarballs (binary, `install.sh`, systemd unit, README) and a `SHA256SUMS` file:
+Releases are automatic. Add a section for the new version to [CHANGELOG.md](CHANGELOG.md) and push it to `main`:
 
-```bash
-git tag v0.1.0 && git push origin v0.1.0
+```markdown
+## [0.2.0] - 2026-12-10
+
+### Added
+- ...
 ```
 
-A tag with a hyphen (`v0.2.0-rc1`) is published as a pre-release. To build without publishing, run the **Release** workflow by hand from the Actions tab; the tarballs are attached to the run. `make dist` builds the same tarballs locally.
+If the newest version in the changelog has no tag yet, GitHub Actions builds and tests it, creates the `v0.2.0` tag, and publishes a release. The release has that changelog section as its notes, Linux amd64 and arm64 tarballs, the standalone `install.sh`, and `SHA256SUMS`. Hosts with automatic updates pick it up within a day. Pushing a `v*` tag by hand also works; a tag with a hyphen (`v0.2.0-rc1`) becomes a pre-release, which hosts don't install automatically.
 
-On a node, install from a release:
-
-```bash
-curl -fsSLO https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/releases/download/v0.1.0/pylon-v0.1.0-linux-amd64.tar.gz
-```
-
-```bash
-tar xzf pylon-v0.1.0-linux-amd64.tar.gz && ./pylon-v0.1.0-linux-amd64/install.sh
-```
-
-Replace `v0.1.0` with the release you want; `SHA256SUMS` on the release page has the checksums.
+To build without publishing, run the **Release** workflow by hand from the Actions tab; the tarballs are attached to the run. `make dist` builds the same files locally.
 
 ## Development
 

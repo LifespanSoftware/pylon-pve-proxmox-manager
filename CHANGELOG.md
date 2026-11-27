@@ -39,8 +39,16 @@ spare node first.
 - A manifest next to each archive (SHA-256, guest name, job, encryption).
 - Light and dark themes and a phone layout.
 - Demo mode (`--demo`) with a simulated two-node cluster and in-memory S3.
-- Single static binary with the UI embedded, systemd unit, installer, and a
-  GitHub Actions workflow that publishes Linux amd64 and arm64 releases.
+- Single static binary with the UI embedded, for Linux amd64 and arm64.
+- One-line install on a Proxmox VE node
+  (`curl -fsSL …/releases/latest/download/install.sh | sh`) that verifies the
+  download and sets up the systemd service.
+- Automatic updates: a daily `pylon-update` timer installs new stable
+  releases after checking their SHA-256, waits while a backup or restore is
+  running, and rolls back if the new version doesn't start. `pylon-update
+  --check`, `--version` and `--force` for doing it by hand.
+- Automatic releases: adding a version to this changelog on `main` builds,
+  tests, tags and publishes it, with that section as the release notes.
 
 ### Known limitations
 

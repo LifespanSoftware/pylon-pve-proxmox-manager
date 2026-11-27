@@ -5,7 +5,8 @@ Wants=network-online.target
 
 [Service]
 # Runs as root: vzdump needs it, and the node's TLS key in /etc/pve is root-only.
-ExecStart=/usr/local/bin/pylon --data /var/lib/pylon
+EnvironmentFile=-/etc/default/pylon
+ExecStart=/usr/local/bin/pylon --data /var/lib/pylon $PYLON_ARGS
 Restart=on-failure
 RestartSec=5
 StateDirectory=pylon

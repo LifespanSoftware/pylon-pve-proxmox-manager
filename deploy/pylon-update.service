@@ -1,0 +1,9 @@
+[Unit]
+Description=Update Pylon to the latest release
+Documentation=https://github.com/LifespanSoftware/pylon-pve-proxmox-manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/pylon-update
