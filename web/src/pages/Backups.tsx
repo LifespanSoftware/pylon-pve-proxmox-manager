@@ -3,6 +3,7 @@ import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Databas
 import { api, Backup, Job, Manifest, OptionSpec, Run, Target, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
+import { useBackupNodes } from './Nodes'
 import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
 
 export default function Backups({ tab, go }: { tab: string; go: (to: string) => void }) {
@@ -141,9 +142,10 @@ function retentionText(r: Job['retention']) {
 
 function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Target[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
-  const me = useMe()
   const { resources } = useResources()
-  const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && r.node === me.node && !r.template).sort((a, b) => (a.vmid || 0) - (b.vmid || 0))
+  const { canRun, loaded } = useBackupNodes()
+  const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).sort((a, b) => (a.node || '').localeCompare(b.node || '') || (a.vmid || 0) - (b.vmid || 0))
+  const byNode = guests.reduce<Record<string, typeof guests>>((m, g) => { (m[g.node] ||= []).push(g); return m }, {})
   const [j, setJ] = useState<Job>(job)
   const [enc, setEnc] = useState<'none' | 'key' | 'pass'>(job.encryptRecipient ? 'key' : job.hasPassphrase ? 'pass' : 'none')
   const [keypair, setKeypair] = useState<{ publicKey: string; privateKey: string } | null>(null)
@@ -188,19 +190,29 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
           <Segmented value={j.mode} onChange={(v) => set({ mode: v })} options={[{ value: 'snapshot', label: 'Snapshot' }, { value: 'suspend', label: 'Suspend' }, { value: 'stop', label: 'Stop' }]} />
         </Field>
 
-        <Field full label={`Guests on ${me.node}`} hint="Backups run on the node Pylon is installed on. Install Pylon on each node to cover the whole cluster.">
+        <Field full label="Guests" hint={<>Each guest is backed up on the node it's on when the job runs, so jobs follow migrations. Nodes need Pylon: this one, or an agent (<a href="#/nodes">Nodes</a>).</>}>
           <div className="row wrap" style={{ marginBottom: 6 }}>
-            <label className="check"><input type="checkbox" checked={j.all} onChange={(e) => set({ all: e.target.checked })} />All guests on this node (new guests are picked up automatically)</label>
+            <label className="check"><input type="checkbox" checked={j.all} onChange={(e) => set({ all: e.target.checked })} />All guests on nodes with Pylon (new guests are picked up automatically)</label>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, opacity: j.all ? 0.5 : 1 }}>
-            {guests.map((g) => {
-              const on = j.all ? !(j.exclude || []).includes(g.vmid!) : j.vmids.includes(g.vmid!)
+          <div className="stack" style={{ gap: 10, opacity: j.all ? 0.6 : 1 }}>
+            {Object.entries(byNode).map(([node, list]) => {
+              const ok = !loaded || canRun(node)
               return (
-                <label key={g.id} className="check card" style={{ padding: '7px 10px', borderColor: on ? 'var(--accent)' : undefined }}>
-                  <input type="checkbox" checked={on} onChange={() => j.all ? set({ exclude: on ? [...(j.exclude || []), g.vmid!] : (j.exclude || []).filter((x) => x !== g.vmid) }) : toggle(g.vmid!)} />
-                  <GuestIcon type={g.type} />
-                  <span className="ellipsis"><b>{g.vmid}</b> {g.name}</span>
-                </label>
+                <div key={node}>
+                  <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>{node}{!ok && <span className="badge warn" style={{ marginLeft: 6 }}>no Pylon: {j.all ? 'skipped' : "can't back up"}</span>}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, opacity: ok ? 1 : 0.55 }}>
+                    {list.map((g) => {
+                      const on = j.all ? ok && !(j.exclude || []).includes(g.vmid!) : j.vmids.includes(g.vmid!)
+                      return (
+                        <label key={g.id} className="check card" style={{ padding: '7px 10px', borderColor: on ? 'var(--accent)' : undefined }}>
+                          <input type="checkbox" checked={on} disabled={j.all && !ok} onChange={() => j.all ? set({ exclude: on ? [...(j.exclude || []), g.vmid!] : (j.exclude || []).filter((x) => x !== g.vmid) }) : toggle(g.vmid!)} />
+                          <GuestIcon type={g.type} />
+                          <span className="ellipsis"><b>{g.vmid}</b> {g.name}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
               )
             })}
           </div>
@@ -513,7 +525,10 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
     while (used.has(n)) n++
     return n
   }, [resources, backup.vmid])
-  const storages = resources.filter((r) => r.type === 'storage' && r.node === me.node && (r.content || '').match(/images|rootdir/))
+  const { nodes: pylonNodes, canRun } = useBackupNodes()
+  const current = resources.find((r) => r.vmid === backup.vmid && (r.type === 'qemu' || r.type === 'lxc'))
+  const [node, setNode] = useState(current?.node || me.node)
+  const storages = resources.filter((r) => r.type === 'storage' && r.node === node && (r.content || '').match(/images|rootdir/))
   const [mode, setMode] = useState<'new' | 'overwrite'>(exists ? 'new' : 'overwrite')
   const [vmid, setVmid] = useState(exists ? nextFree : backup.vmid)
   const [storage, setStorage] = useState('')
@@ -531,7 +546,7 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
     try {
       const r = await api<{ runId: string }>('/api/restore', {
         body: {
-          targetId, key: backup.key, vmid: mode === 'overwrite' ? backup.vmid : vmid, storage, start, force: mode === 'overwrite' && exists,
+          targetId, key: backup.key, node: mode === 'overwrite' && current ? current.node : node, vmid: mode === 'overwrite' ? backup.vmid : vmid, storage, start, force: mode === 'overwrite' && exists,
           unique: mode === 'new' && unique, identity: secretKind === 'key' ? secret : '', passphrase: secretKind === 'pass' ? secret : '',
         },
       })
@@ -552,6 +567,12 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
           <Segmented value={mode} onChange={setMode} options={[{ value: 'new', label: 'New guest' }, { value: 'overwrite', label: exists ? `Overwrite ${backup.vmid}` : `Original ID ${backup.vmid}` }]} />
         </Field>
         {mode === 'new' && <Field label="New VMID"><input className="input" type="number" value={vmid} onChange={(e) => setVmid(parseInt(e.target.value) || 0)} /></Field>}
+        <Field label="Node" hint={mode === 'overwrite' && current ? `Guest ${backup.vmid} is on ${current.node}` : 'Where the guest is created'}>
+          <select className="select input" value={mode === 'overwrite' && current ? current.node : node} disabled={mode === 'overwrite' && !!current} onChange={(e) => { setNode(e.target.value); setStorage('') }}>
+            {pylonNodes.filter((n) => n.role !== 'none' || n.node === node).map((n) => <option key={n.node} value={n.node} disabled={!canRun(n.node)}>{n.node}{n.role === 'hub' ? ' (this Pylon)' : n.role === 'agent' ? (n.connected ? ' (agent)' : ' (agent offline)') : ' (no Pylon)'}</option>)}
+            {!pylonNodes.length && <option value={node}>{node}</option>}
+          </select>
+        </Field>
         <Field label="Target storage" hint="Where the disks go">
           <select className="select input" value={storage} onChange={(e) => setStorage(e.target.value)}>
             <option value="">Same as in backup</option>
@@ -572,7 +593,7 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
         </div>
       </div>
       {mode === 'overwrite' && exists && <Callout tone="warn">Guest {backup.vmid} exists and will be <b>replaced</b>, disks included. Stop it first.</Callout>}
-      <div className="small muted">The archive downloads to {me.node}'s dump directory, PVE restores it, then the staged copy is deleted.</div>
+      <div className="small muted">The archive downloads to a backup storage on {mode === 'overwrite' && current ? current.node : node}, Proxmox restores it there, then the staged copy is deleted.</div>
     </Modal>
   )
 }
@@ -682,7 +703,7 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
                 {(r.guests || []).map((g) => (
                   <Fragment key={g.vmid}>
                     <tr>
-                      <td><div className="guest-name"><GuestIcon type={g.type} />{g.vmid} {g.name}</div></td>
+                      <td><div className="guest-name"><GuestIcon type={g.type} /><div>{g.vmid} {g.name}{g.node && <div className="small muted" style={{ fontWeight: 400 }}>on {g.node}</div>}</div></div></td>
                       <td>{g.status === 'running' ? <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />uploading</span> : <StatusBadge status={g.status} />}</td>
                       <td className="muted">{bytes(g.bytes)}</td>
                       <td className="muted">{g.durationSeconds ? duration(g.durationSeconds) : ''}</td>

@@ -74,6 +74,18 @@ Then, in Pylon (sign in as `root`, realm *Linux PAM*, using the node's address):
 3. **S3 Backups → S3 targets → Add.** Pick your provider, enter the bucket and keys, then click **Test connection**.
 4. **S3 Backups → Jobs → New backup job.** Choose guests, a schedule, retention and encryption. **If you generate an age key, save the private key**: Pylon shows it once and never stores it.
 
+### Several nodes
+
+`vzdump --stdout` has to run on the node the guest lives on, so the Pylon you use (the *hub*) backs up its own node, and a Pylon **agent** on each other node does the rest. The hub keeps the UI, jobs, schedules and history; agents connect out to it, run vzdump and send the backup straight to S3, so backup data never passes through the hub.
+
+1. In Pylon, open **System → Nodes** and click **Add agent** next to a node.
+2. On that node, as root, install Pylon with the same command as above, then run the `pylon agent pair …` command Pylon shows. It holds a one-time code (valid 15 minutes) and the hub's certificate fingerprint, which the agent pins.
+3. Run `systemctl restart pylon` there. A paired node runs as an agent with no web UI; `pylon agent status` shows its pairing and `pylon agent unpair` turns it back into a normal Pylon.
+
+Each backup runs on whichever node the guest is on at that moment, so jobs follow migrations, and nodes back up in parallel. "All guests" jobs cover every node with Pylon and skip (with a note in the run log) guests on nodes without it; a job that names a guest on such a node fails for that guest. Restores can go to any node with Pylon. Retention counts a guest's backups across every node's folder in the bucket.
+
+Agents get only what a task needs: the target's S3 keys and the job's encryption settings (a public key or passphrase, never a private key), over HTTPS. They authenticate with a secret made at pairing; the hub stores only its hash. Removing an agent under **Nodes** stops its secret working at once. Agents use a pinned certificate rather than mutual TLS so they also work through a reverse proxy; when the hub is on a custom domain with a public certificate, the pairing command leaves the pin out and the agent checks the certificate normally.
+
 ### Using a custom domain
 
 You can publish Pylon on a domain such as `pylon.example.com` through a Cloudflare Tunnel or a reverse proxy. Pylon then refuses **root@pam**, so the one account that can't be limited or locked out never faces the internet. Sign in there with an account from **Users** (realm *Proxmox VE*), ideally with two-factor sign-in set up in Proxmox (*Datacenter → Permissions → Two Factor*).
@@ -155,12 +167,12 @@ web/                  React + TypeScript UI (Vite)
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md). Next up: testing against a real Proxmox VE in CI, backup verification and test restores, notifications, then **multi-node and multi-cluster support** (one UI and scheduler with a lightweight agent on each node), several targets per job, immutable backups and deduplication.
+See [ROADMAP.md](ROADMAP.md). Next up: testing against a real Proxmox VE in CI, backup verification and test restores, notifications, then **several clusters in one UI** and agents that keep running while the hub is down, several targets per job, immutable backups and deduplication.
 
 ## Limitations (honest list)
 
 - **Full backups every run.** There is no deduplication or incrementals like Proxmox Backup Server; each run uploads a full compressed archive. Retention keeps the storage bill in check. PBS 4 added S3-backed datastores as a technology preview; Pylon is for when you want S3 backups without running a PBS server.
-- **Per-node backups.** Backups run on the node Pylon is installed on, because `vzdump --stdout` is local. The UI shows the whole cluster; install Pylon on each node to back up guests everywhere.
+- **One cluster per hub.** A hub covers the nodes of the Proxmox cluster it runs in. Several clusters in one UI, and agents running jobs on their own while the hub is down, are on the roadmap.
 - **Backup size is capped by part size.** S3 allows 10,000 parts per upload, so the default 64 MiB part gives at most ~625 GiB per archive. Raise the part size on the target for larger guests (512 MiB → ~5 TiB). One part is buffered in RAM.
 - **Restore stages the archive** in the dump directory (default `/var/lib/vz/dump`) before handing it to `qmrestore` / `pct restore`, so you need that much free space there temporarily.
 - **Not a full PVE UI replacement (yet).** It doesn't create VMs or manage networking, firewall, HA, Ceph or users. The console button opens Proxmox's noVNC. Keep the stock UI (:8006) for those.

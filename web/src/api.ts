@@ -51,6 +51,10 @@ export interface Me {
   privileges: { Right: keyof Rights; Privilege: string; Label: string }[]
 }
 
+export interface NodeInfo {
+  node: string; online: boolean; role: 'hub' | 'agent' | 'none'; agentId?: string; connected?: boolean; version?: string
+  lastSeen?: string; pairedAt?: string; pairedBy?: string; remote?: string; versionMismatch?: boolean
+}
 export interface PylonRole { id: string; label: string; pveRole: string; help: string }
 export interface UserAccount {
   userid: string; realm: string; enabled: boolean; expire?: number; email?: string; firstname?: string; lastname?: string; comment?: string
@@ -81,7 +85,7 @@ export interface Job {
   retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; next?: string; lastRun?: Run
 }
 
-export interface GuestResult { vmid: number; type: string; name: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
+export interface GuestResult { vmid: number; type: string; name: string; node?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
 
 export interface Run {
   id: string; kind: 'backup' | 'restore'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string

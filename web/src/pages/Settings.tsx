@@ -88,7 +88,7 @@ export default function Settings() {
       <Card title="Proxmox connection">
         <div className="form-grid">
           <Field label="API URL" hint="Set at startup in config.json"><input className="input mono" value={f.pveUrl} disabled /></Field>
-          <Field label="This node" hint="Backups run for guests on this node"><input className="input mono" value={f.node} onChange={(e) => set({ node: e.target.value })} /></Field>
+          <Field label="This node" hint="The node this Pylon runs on; other nodes use agents"><input className="input mono" value={f.node} onChange={(e) => set({ node: e.target.value })} /></Field>
         </div>
       </Card>
       <Card title="Restore staging fallback">

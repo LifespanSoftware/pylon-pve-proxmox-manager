@@ -124,13 +124,15 @@ its own UI, jobs and history.
   already self-update via `pylon-update`).
 
 ### Steps
-1. **Refactor (M):** split the runner into "plan" (hub) and "execute"
-   (agent) behind an interface, with the in-process agent as the default. No
-   behaviour change.
-2. **Agent role and pairing (L):** mTLS, outbound connection, job dispatch,
-   progress and log streaming.
-3. **Guest placement (S):** resolve the node at run time, so jobs follow
-   migrations.
+1. ~~**Refactor (M)**~~: done (unreleased). `backup.Executor` runs work on a
+   node; the runner plans and records it.
+2. ~~**Agent role and pairing (L)**~~: done (unreleased), with one change from
+   the design above: agents long-poll over HTTPS with a per-agent secret and
+   a pinned hub certificate instead of mutual TLS, so they work through
+   reverse proxies and tunnels that end TLS. Still to do from this step:
+   per-agent S3 keys scoped to a prefix, and the hub offering to update
+   agents that run another version (it shows the mismatch today).
+3. ~~**Guest placement (S)**~~: done (unreleased). Nodes back up in parallel.
 4. **Multiple datacenters (M):** config, datacenter switcher, keyed IDs,
    bucket layout with migration of old keys.
 5. **Hub-down behaviour (M):** cached jobs on agents, then report-back.

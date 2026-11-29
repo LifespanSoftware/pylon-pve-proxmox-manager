@@ -13,6 +13,7 @@ const AREAS = [
   { value: 'settings', label: 'Settings' },
   { value: 'history', label: 'History' },
   { value: 'user', label: 'Users' },
+  { value: 'agent', label: 'Agents' },
 ]
 
 const LABELS: Record<string, string> = {
@@ -23,6 +24,7 @@ const LABELS: Record<string, string> = {
   'backup.now': 'Backed up now', 'backup.delete': 'Deleted backup', 'restore': 'Started restore',
   'run.cancel': 'Cancelled run', 'history.delete': 'Deleted history entry', 'history.delete-failed': 'Deleted failed runs',
   'key.generate': 'Generated key pair', 'settings.access': 'Changed sign-in settings',
+  'agent.code': 'Made pairing code', 'agent.pair': 'Paired agent', 'agent.remove': 'Removed agent',
   'user.create': 'Added user', 'user.update': 'Edited user', 'user.delete': 'Removed user', 'user.password': 'Set password',
 }
 

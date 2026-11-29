@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
@@ -36,6 +37,11 @@ type Server struct {
 	Audit   *auditLog
 	// HostsFile overrides /etc/hosts when finding the node's own names (tests).
 	HostsFile string
+	// Hub dispatches work to agents on other nodes (nil: single node).
+	Hub *agent.Hub
+	// Fingerprint is the SHA-256 of this server's TLS certificate, which
+	// agents pin when they pair.
+	Fingerprint string
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -85,6 +91,14 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
 	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
+
+	m.HandleFunc("GET /api/nodes", s.authed(s.listNodes))
+	m.HandleFunc("POST /api/agents/pair-code", s.need("configure", s.newPairCode))
+	m.HandleFunc("DELETE /api/agents/{id}", s.need("configure", s.removeAgent))
+	if s.Hub != nil {
+		s.Hub.OnPaired = s.onAgentPaired
+		m.Handle("/agent/v1/", s.Hub.Handler())
+	}
 
 	m.HandleFunc("GET /api/users", s.need("users", s.listUsers))
 	m.HandleFunc("POST /api/users", s.need("users", s.createUser))

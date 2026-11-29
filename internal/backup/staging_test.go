@@ -31,8 +31,8 @@ func stagingFor(t *testing.T, storages string, configs map[string]string) (strin
 		}
 	}))
 	defer srv.Close()
-	r := &Runner{PVE: pve.New(srv.URL, false)}
-	return r.stagingArea(context.Background(), pve.Auth{APIToken: "a!b=c"},
+	x := &LocalExecutor{PVE: pve.New(srv.URL, false)}
+	return x.stagingArea(context.Background(), pve.Auth{APIToken: "a!b=c"},
 		config.PVE{Node: "pve1", DumpStorage: "local", DumpDir: "/var/lib/vz/dump"})
 }
 
@@ -88,7 +88,7 @@ func TestStagedName(t *testing.T) {
 // but never a real backup, even if a record points at one.
 func TestCleanupLeftovers(t *testing.T) {
 	data, dump := t.TempDir(), t.TempDir()
-	r := &Runner{DataDir: data}
+	r := &LocalExecutor{DataDir: data}
 	staged := filepath.Join(dump, stagedName("vzdump-qemu-101-2026_11_27-02_30_00.vma.zst", "crashed"))
 	mine := filepath.Join(dump, "vzdump-qemu-101-2026_11_27-02_30_00.vma.zst") // a person's own backup
 	for _, f := range []string{staged, mine} {
@@ -107,7 +107,7 @@ func TestCleanupLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r.cleanupLeftovers()
+	r.CleanupLeftovers()
 
 	if _, err := os.Stat(staged); !os.IsNotExist(err) {
 		t.Errorf("staged archive from the interrupted restore is still there")

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, ScrollText, Server, Users as UsersIcon, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, Network, ScrollText, Server, Users as UsersIcon, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -11,6 +11,7 @@ import Backups from './pages/Backups'
 import Settings from './pages/Settings'
 import Audit from './pages/Audit'
 import Users from './pages/Users'
+import Nodes from './pages/Nodes'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -52,6 +53,7 @@ const NAV = [
   { id: 'guests', label: 'Virtual machines', icon: Server, count: 'guests' },
   { id: 'storage', label: 'Storage', icon: HardDrive },
   { id: 'tasks', label: 'Tasks', icon: Activity },
+  { id: 'nodes', label: 'Nodes', icon: Network },
   { section: 'Protection' },
   { id: 'backups', label: 'S3 Backups', icon: CloudUpload },
   { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
@@ -62,7 +64,7 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -104,6 +106,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'tasks': body = <Tasks />; break
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
     case 'settings': body = <Settings />; break
+    case 'nodes': body = <Nodes />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
     default: body = <Dashboard go={go} />

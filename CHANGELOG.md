@@ -11,6 +11,24 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Added
 
+- **Multiple nodes.** One Pylon (the hub) now backs up guests on every node
+  of its cluster through a Pylon agent on each other node. System → Nodes
+  shows each node and its agent, and **Add agent** gives the commands to
+  run on the node: install, `pylon agent pair <hub> <code>` (a one-time code
+  plus the hub's certificate fingerprint, which the agent pins), and a
+  restart. A paired node runs as an agent with no UI; `pylon agent status`
+  and `pylon agent unpair` manage it. Agents connect out to the hub and
+  long-poll over HTTPS, run vzdump and send backups straight to S3, and
+  stream their log and progress back. Pairing, codes and removals are in the
+  audit log.
+- Jobs follow guests: each backup runs on the node the guest is on when the
+  job starts, and nodes back up in parallel. "All guests" now means every
+  node with Pylon; guests on nodes without it are skipped with a note in the
+  run log. The job editor lists guests by node and marks nodes without Pylon.
+- Restores can go to any node with Pylon (a new Node field). Restoring over a
+  guest that lives on another node is refused before anything downloads.
+- The demo has an agent for its second node, pve2.
+
 - Users page (System → Users): add, edit, disable and remove Proxmox
   accounts, set their passwords, and give each a role: **Administrator**
   (Proxmox's Administrator role), **Operator** (a `PylonOperator` role Pylon
@@ -52,11 +70,22 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Changed
 
+- Retention now counts a guest's backups in every node's folder of the
+  bucket, so a guest that migrated keeps one history.
+- A guest's S3 backups (in its detail panel) include those made on other
+  nodes.
 - Sign-ins survive Pylon restarts and updates. Sessions are saved in
   `sessions.json` (root-only), keyed by a hash of the cookie, so the file
   never holds a usable cookie. A session still ends after 8 hours idle or 24
   hours in total, and the 24-hour limit now really applies: renewing the
   Proxmox ticket used to reset it.
+
+### Fixed
+
+- Cancelling a backup could take until vzdump finished: only vzdump itself
+  was stopped, and a child process (tar, vma, a compressor) kept the stream
+  open. Cancel now signals vzdump's whole process group and stops the upload
+  straight away.
 
 ## [0.3.0] - 2026-11-27
 
