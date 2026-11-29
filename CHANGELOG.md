@@ -9,6 +9,35 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- Separate rights instead of "Sys.Modify means everything". Each comes from
+  a Proxmox privilege on `/`: **VM.Backup** runs jobs and one-off backups and
+  cancels runs, **VM.Allocate** restores, **Sys.Modify** changes targets,
+  jobs and settings and deletes backups or history, and **Sys.Audit** (or
+  Sys.Modify) reads the audit log. Buttons you can't use are hidden, and the
+  sidebar shows your role (Administrator, Operator, Configurator or
+  Read-only). Settings has a "Your access" card listing each right and the
+  privilege behind it. Rights are re-read from Proxmox every hour while you're
+  signed in.
+- Audit log (System → Audit log): sign-ins (including failed ones),
+  sign-outs, changes to targets, jobs and settings with what changed, backups
+  and restores started by hand, cancelled runs, and deleted backups and
+  history entries, each with the user and their IP address. Filter by area,
+  failed actions or text, and export to CSV. Secret keys, token secrets and
+  passphrases are recorded only as "changed". The last 5,000 entries are kept
+  in `audit.jsonl` in the data directory.
+- The demo has two more users to try the rights: `operator@pve` (backups and
+  restores) and `viewer@pve` (read-only), both with password `demo`.
+
+### Changed
+
+- Sign-ins survive Pylon restarts and updates. Sessions are saved in
+  `sessions.json` (root-only), keyed by a hash of the cookie, so the file
+  never holds a usable cookie. A session still ends after 8 hours idle or 24
+  hours in total, and the 24-hour limit now really applies: renewing the
+  Proxmox ticket used to reset it.
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

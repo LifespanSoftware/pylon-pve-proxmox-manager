@@ -63,7 +63,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
   if (targets.data && targets.data.length === 0) {
     return (
       <Card>
-        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.admin && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
+        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.rights.configure && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
           Backups go to any S3-compatible object store: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or your own MinIO.
         </Empty>
       </Card>
@@ -75,7 +75,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
       <div className="row">
         <span className="muted">{jobs.data?.length ?? 0} jobs</span>
         <div className="spacer" />
-        {me.admin && <button className="btn primary" onClick={() => setEdit({ ...emptyJob(), targetId: targets.data?.[0]?.id || '' })}><Plus size={15} />New backup job</button>}
+        {me.rights.configure && <button className="btn primary" onClick={() => setEdit({ ...emptyJob(), targetId: targets.data?.[0]?.id || '' })}><Plus size={15} />New backup job</button>}
       </div>
       {!jobs.data ? <Spinner /> : jobs.data.length === 0 ? (
         <Card><Empty icon={<CalendarClock size={20} />} title="No backup jobs yet">Create a job to back up guests to S3 on a schedule.</Empty></Card>
@@ -109,13 +109,15 @@ function JobsTab({ go }: { go: (to: string) => void }) {
                     <div className="spacer" />
                     <span>{j.enabled && j.next ? `Next ${until(j.next)}` : ''}</span>
                   </div>
-                  {me.admin && (
+                  {(me.rights.backup || me.rights.configure || lr) && (
                     <div className="row">
-                      <button className="btn sm primary" onClick={() => run(j)} disabled={running}>{running ? <Spinner /> : <Play size={13} />}Run now</button>
+                      {me.rights.backup && <button className="btn sm primary" onClick={() => run(j)} disabled={running}>{running ? <Spinner /> : <Play size={13} />}Run now</button>}
                       {lr && <button className="btn sm" onClick={() => setLog(lr.id)}><FileText size={13} />Log</button>}
                       <div className="spacer" />
-                      <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(j)}><Pencil size={14} /></button>
-                      <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(j)}><Trash2 size={14} /></button>
+                      {me.rights.configure && <>
+                        <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(j)}><Pencil size={14} /></button>
+                        <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(j)}><Trash2 size={14} /></button>
+                      </>}
                     </div>
                   )}
                 </div>
@@ -289,7 +291,7 @@ function TargetsTab() {
       <div className="row">
         <span className="muted">{targets.data?.length ?? 0} targets</span>
         <div className="spacer" />
-        {me.admin && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
+        {me.rights.configure && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
       </div>
       {!targets.data ? <Spinner /> : targets.data.length === 0 ? (
         <Card><Empty icon={<Database size={20} />} title="No S3 targets">Add an S3-compatible bucket to send backups to.</Empty></Card>
@@ -306,7 +308,7 @@ function TargetsTab() {
                   <td className="mono muted">{t.accessKey.slice(0, 6)}…</td>
                   <td className="actions">
                     <button className="btn sm" onClick={() => test(t)} disabled={testing === t.id}>{testing === t.id ? <Spinner /> : <CheckCircle2 size={13} />}Test</button>
-                    {me.admin && <>
+                    {me.rights.configure && <>
                       <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(t)}><Pencil size={14} /></button>
                       <button className="btn sm ghost icon danger" title="Remove" onClick={() => setDel(t)}><Trash2 size={14} /></button>
                     </>}
@@ -458,10 +460,8 @@ function SnapshotsTab() {
                     <td>{b.encrypted ? <span className="badge accent"><Lock size={11} />age</span> : <span className="badge">plain</span>}</td>
                     <td className="actions">
                       <button className="btn sm ghost icon" title="Details" onClick={() => setInfo(b)}><FileText size={14} /></button>
-                      {me.admin && <>
-                        <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>
-                        <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>
-                      </>}
+                      {me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}
+                      {me.rights.configure && <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>}
                     </td>
                   </tr>
                 ))}
@@ -595,14 +595,14 @@ function HistoryTab() {
     <div className="stack">
       <div className="row wrap">
         <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
-        {me.admin && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
+        {me.rights.configure && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
         <div className="spacer" />
         <RunTimeline runs={runs.data || []} />
       </div>
       <Card flush>
         {!runs.data ? <div className="card-body"><Spinner /></div> : list.length === 0 ? <Empty icon={<ListChecks size={20} />} title="Nothing has run yet" /> : (
           <table className="table">
-            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th>{me.admin && <th />}</tr></thead>
+            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th>{me.rights.configure && <th />}</tr></thead>
             <tbody>
               {list.map((r) => {
                 const g = r.guests || []
@@ -616,7 +616,7 @@ function HistoryTab() {
                     <td className="muted nowrap">{dateTime(r.started)}</td>
                     <td className="muted">{duration((end - Date.parse(r.started)) / 1000)}</td>
                     <td className="muted small">{r.trigger}{r.user ? ` · ${r.user}` : ''}</td>
-                    {me.admin && (
+                    {me.rights.configure && (
                       <td className="actions" onClick={(e) => e.stopPropagation()}>
                         {r.status !== 'running' && <button className="btn sm ghost icon danger" title="Delete from history" aria-label="Delete from history" onClick={() => setDel(r)}><Trash2 size={14} /></button>}
                       </td>
@@ -664,8 +664,8 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
   return (
     <Modal wide title={r ? r.jobName : 'Run'} onClose={onClose} footer={
       <>
-        {r?.status === 'running' && me.admin && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
-        {r && r.status !== 'running' && me.admin && (
+        {r?.status === 'running' && me.rights.backup && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
+        {r && r.status !== 'running' && me.rights.configure && (
           <button className="btn danger" style={{ marginRight: 'auto' }} onClick={async () => {
             try { await api(`/api/runs/${id}`, { method: 'DELETE' }); toast('ok', 'Run deleted'); onDeleted?.(); onClose() } catch (e: any) { toast('err', e.message) }
           }}><Trash2 size={13} />Delete from history</button>

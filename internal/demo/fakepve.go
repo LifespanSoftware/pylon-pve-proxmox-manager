@@ -202,6 +202,15 @@ func (p *PVE) find(node, typ string, vmid int) *guest {
 	return nil
 }
 
+// demoUsers can log in with the password "demo". Each has these privileges on
+// "/", to try Pylon's rights: root can do everything, operator can back up and
+// restore, viewer can only look (and read the audit log).
+var demoUsers = map[string][]string{
+	"root@pam":     {"Sys.Audit", "Sys.Modify", "VM.Audit", "VM.Backup", "VM.Allocate", "VM.PowerMgmt", "Datastore.Audit", "Datastore.AllocateSpace"},
+	"operator@pve": {"VM.Audit", "VM.Backup", "VM.Allocate", "VM.PowerMgmt", "Datastore.Audit", "Datastore.AllocateSpace"},
+	"viewer@pve":   {"Sys.Audit", "VM.Audit", "Datastore.Audit"},
+}
+
 // Handler serves /api2/json/...
 func (p *PVE) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +222,7 @@ func (p *PVE) Handler() http.Handler {
 
 		if path == "/access/ticket" && r.Method == http.MethodPost {
 			u, pw := r.PostForm.Get("username"), r.PostForm.Get("password")
-			if (u == "root@pam" && pw == "demo") || strings.HasPrefix(pw, "PVE:") {
+			if _, known := demoUsers[u]; (known && pw == "demo") || strings.HasPrefix(pw, "PVE:"+u+":") {
 				data(w, map[string]any{"ticket": "PVE:" + u + ":DEMO", "CSRFPreventionToken": "demo", "username": u})
 				return
 			}
@@ -245,7 +254,17 @@ func (p *PVE) Handler() http.Handler {
 
 		switch {
 		case path == "/access/permissions":
-			data(w, map[string]any{"/": map[string]int{"Sys.Audit": 1, "Sys.Modify": 1, "VM.Audit": 1, "VM.Backup": 1, "VM.Allocate": 1, "VM.PowerMgmt": 1, "Datastore.Audit": 1, "Datastore.AllocateSpace": 1}})
+			privs := demoUsers["root@pam"]
+			if c, err := r.Cookie("PVEAuthCookie"); err == nil && !strings.HasPrefix(authz, "PVEAPIToken=") {
+				if p := strings.Split(c.Value, ":"); len(p) == 3 {
+					privs = demoUsers[p[1]]
+				}
+			}
+			perms := map[string]int{}
+			for _, k := range privs {
+				perms[k] = 1
+			}
+			data(w, map[string]any{"/": perms})
 		case path == "/version":
 			data(w, map[string]any{"version": "9.1.1", "release": "9.1", "repoid": "demo"})
 		case path == "/cluster/status":

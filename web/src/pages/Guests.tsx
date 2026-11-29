@@ -152,7 +152,7 @@ function GuestDrawer({ g, onClose }: { g: Resource; onClose: () => void }) {
         <PowerButtons g={g} />
         <div className="spacer" />
         {!me.demo && <a className="btn" href={consoleUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Console</a>}
-        {me.admin && <button className="btn primary" onClick={() => setBackupNow(true)}><CloudUpload size={15} />Back up to S3</button>}
+        {me.rights.backup && <button className="btn primary" onClick={() => setBackupNow(true)}><CloudUpload size={15} />Back up to S3</button>}
       </div>
 
       <div className="grid g3">
@@ -218,7 +218,7 @@ function GuestBackups({ g }: { g: Resource }) {
                 <td>{dateTime(b.time)} {b.encrypted && <span className="badge accent" style={{ marginLeft: 6 }}>encrypted</span>}</td>
                 <td className="muted">{b.targetName}</td>
                 <td className="muted">{bytes(b.size)}</td>
-                <td className="actions">{me.admin && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}</td>
+                <td className="actions">{me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}</td>
               </tr>
             ))}
           </tbody>

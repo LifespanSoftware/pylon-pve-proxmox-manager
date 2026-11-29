@@ -108,12 +108,13 @@ func (s *Server) checkToken(ctx context.Context, token string) (warning string, 
 	return "", nil
 }
 
-func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, ss *session) {
 	var in settingsView
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	before := s.Cfg.Get().PVE
 	var token, warning string
 	if in.APIToken != "" || in.TokenSecret != "" || (in.APITokenID != "" && in.APITokenID != s.settings("").APITokenID) {
 		id := in.APITokenID
@@ -122,10 +123,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session)
 		}
 		var err error
 		if token, err = parseToken(id, in.TokenSecret); err != nil {
+			s.audit(r, ss.User, "settings.token", "", "", err)
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
 		if warning, err = s.checkToken(r.Context(), token); err != nil {
+			s.audit(r, ss.User, "settings.token", tokenName(token), "", err)
 			writeErr(w, http.StatusBadRequest, err)
 			return
 		}
@@ -145,6 +148,16 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, _ *session)
 		}
 		return nil
 	})
+	after := s.Cfg.Get().PVE
+	if token != "" {
+		s.audit(r, ss.User, "settings.token", tokenName(token), warning, err)
+	}
+	if ch := changes(
+		"node", before.Node, after.Node,
+		"dump directory", before.DumpDir, after.DumpDir,
+		"dump storage", before.DumpStorage, after.DumpStorage); ch != "" || err != nil {
+		s.audit(r, ss.User, "settings.update", "", ch, err)
+	}
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
@@ -173,7 +186,7 @@ func (s *Server) listTargets(w http.ResponseWriter, r *http.Request, _ *session)
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, ss *session) {
 	var in config.Target
 	if err := decode(r, &in); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
@@ -184,7 +197,7 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 		writeErr(w, http.StatusBadRequest, errors.New("name, endpoint, bucket and access key are required"))
 		return
 	}
-	var saved config.Target
+	var saved, old config.Target
 	err := s.Cfg.Update(func(c *config.Config) error {
 		if id == "" {
 			if in.SecretKey == "" {
@@ -197,6 +210,7 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 		}
 		for i, t := range c.Targets {
 			if t.ID == id {
+				old = t
 				in.ID = id
 				if in.SecretKey == "" {
 					in.SecretKey = t.SecretKey
@@ -208,6 +222,11 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 		}
 		return errors.New("target not found")
 	})
+	if id == "" {
+		s.audit(r, ss.User, "target.create", quoted("target", in.Name), in.Endpoint+"/"+in.Bucket, err)
+	} else {
+		s.audit(r, ss.User, "target.update", quoted("target", in.Name), targetChanges(old, in), err)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -215,8 +234,12 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 	writeJSON(w, http.StatusOK, viewTarget(saved))
 }
 
-func (s *Server) deleteTarget(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) deleteTarget(w http.ResponseWriter, r *http.Request, ss *session) {
 	id := r.PathValue("id")
+	name := id
+	if t, ok := s.Cfg.Get().Target(id); ok {
+		name = t.Name
+	}
 	err := s.Cfg.Update(func(c *config.Config) error {
 		for _, j := range c.Jobs {
 			if j.TargetID == id {
@@ -231,6 +254,7 @@ func (s *Server) deleteTarget(w http.ResponseWriter, r *http.Request, _ *session
 		}
 		return errors.New("target not found")
 	})
+	s.audit(r, ss.User, "target.delete", quoted("target", name), "", err)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -308,13 +332,16 @@ func (s *Server) getManifest(w http.ResponseWriter, r *http.Request, _ *session)
 	writeJSON(w, http.StatusOK, m)
 }
 
-func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request, ss *session) {
+	key := r.URL.Query().Get("key")
 	st, err := s.store(r.PathValue("id"))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	if err := st.Delete(r.Context(), r.URL.Query().Get("key")); err != nil {
+	err = st.Delete(r.Context(), key)
+	s.audit(r, ss.User, "backup.delete", key, "from target "+s.targetName(r.PathValue("id")), err)
+	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -351,7 +378,7 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request, _ *session) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, ss *session) {
 	var in struct {
 		config.Job
 		ClearEncryption bool `json:"clearEncryption"`
@@ -401,7 +428,7 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 		return
 	}
 	id := r.PathValue("id")
-	var saved config.Job
+	var saved, prev config.Job
 	err = s.Cfg.Update(func(c *config.Config) error {
 		if _, ok := c.Target(j.TargetID); !ok {
 			return errors.New("choose an S3 target")
@@ -414,6 +441,7 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 		}
 		for i, old := range c.Jobs {
 			if old.ID == id {
+				prev = old
 				j.ID = id
 				if j.EncryptPassphrase == "" && !in.ClearEncryption {
 					j.EncryptPassphrase = old.EncryptPassphrase
@@ -428,6 +456,11 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 		}
 		return errors.New("job not found")
 	})
+	if id == "" {
+		s.audit(r, ss.User, "job.create", quoted("job", j.Name), "", err)
+	} else {
+		s.audit(r, ss.User, "job.update", quoted("job", j.Name), s.jobChanges(prev, saved, in.ClearEncryption), err)
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -436,8 +469,12 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, _ *session) {
 	writeJSON(w, http.StatusOK, s.viewJob(saved, s.Run.Runs()))
 }
 
-func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request, ss *session) {
 	id := r.PathValue("id")
+	name := id
+	if j, ok := s.Cfg.Get().Job(id); ok {
+		name = j.Name
+	}
 	err := s.Cfg.Update(func(c *config.Config) error {
 		for i, j := range c.Jobs {
 			if j.ID == id {
@@ -447,6 +484,7 @@ func (s *Server) deleteJob(w http.ResponseWriter, r *http.Request, _ *session) {
 		}
 		return errors.New("job not found")
 	})
+	s.audit(r, ss.User, "job.delete", quoted("job", name), "", err)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -461,7 +499,8 @@ func (s *Server) runJob(w http.ResponseWriter, r *http.Request, ss *session) {
 		writeErr(w, http.StatusNotFound, errors.New("job not found"))
 		return
 	}
-	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.user)
+	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.User)
+	s.audit(r, ss.User, "job.run", quoted("job", j.Name), runRef(id), err)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -494,7 +533,8 @@ func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) 
 	}
 	j := config.Job{ID: "", Name: fmt.Sprintf("Backup now: %d", in.VMID), TargetID: in.TargetID, VMIDs: []int{in.VMID},
 		Mode: in.Mode, Compress: "zstd", Options: opts}
-	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.user)
+	id, err := s.Run.StartJob(j, s.sessionAuth(ss), "manual", ss.User)
+	s.audit(r, ss.User, "backup.now", fmt.Sprintf("guest %d", in.VMID), joinNonEmpty("to target "+s.targetName(in.TargetID), runRef(id)), err)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -508,7 +548,7 @@ func (s *Server) backupNow(w http.ResponseWriter, r *http.Request, ss *session) 
 func (s *Server) sessionAuth(ss *session) pve.Auth {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return ss.auth
+	return ss.Auth
 }
 
 // restoreAuth prefers the API token: a restore calls Proxmox after the whole
@@ -536,7 +576,7 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request, _ *session) {
 }
 
 // deleteRun removes one finished run from the history (not from S3).
-func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, ss *session) {
 	id := r.PathValue("id")
 	run, ok := s.Run.Get(id)
 	if !ok {
@@ -548,12 +588,14 @@ func (s *Server) deleteRun(w http.ResponseWriter, r *http.Request, _ *session) {
 		return
 	}
 	s.Run.Delete(func(x *backup.Run) bool { return x.ID == id })
+	s.audit(r, ss.User, "history.delete", quoted("run of", run.JobName), fmt.Sprintf("%s, %s, started %s", run.ID, run.Status, run.Started.Format(time.RFC3339)), nil)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // deleteFailedRuns removes every failed run (status "error") from the history.
-func (s *Server) deleteFailedRuns(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) deleteFailedRuns(w http.ResponseWriter, r *http.Request, ss *session) {
 	n := s.Run.Delete(func(x *backup.Run) bool { return x.Status == "error" })
+	s.audit(r, ss.User, "history.delete-failed", "", fmt.Sprintf("%d failed run(s) removed", n), nil)
 	writeJSON(w, http.StatusOK, map[string]int{"deleted": n})
 }
 
@@ -604,8 +646,19 @@ func (s *Server) backupOptions(w http.ResponseWriter, r *http.Request, _ *sessio
 	writeJSON(w, http.StatusOK, backup.OptionSpecs)
 }
 
-func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, _ *session) {
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": s.Run.Cancel(r.PathValue("id"))})
+func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, ss *session) {
+	id := r.PathValue("id")
+	object := "run " + id
+	if run, ok := s.Run.Get(id); ok {
+		object = quoted(run.Kind+" run of", run.JobName)
+	}
+	ok := s.Run.Cancel(id)
+	var err error
+	if !ok {
+		err = errors.New("run wasn't running")
+	}
+	s.audit(r, ss.User, "run.cancel", object, runRef(id), err)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": ok})
 }
 
 func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {
@@ -614,7 +667,8 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	id, err := s.Run.StartRestore(in, s.restoreAuth(ss), ss.user)
+	id, err := s.Run.StartRestore(in, s.restoreAuth(ss), ss.User)
+	s.audit(r, ss.User, "restore", in.Key, joinNonEmpty(restoreDetail(in), "from target "+s.targetName(in.TargetID), runRef(id)), err)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
@@ -623,12 +677,13 @@ func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {
 }
 
 // genKey makes a fresh age key pair. The private half is shown once, never stored.
-func (s *Server) genKey(w http.ResponseWriter, r *http.Request, _ *session) {
+func (s *Server) genKey(w http.ResponseWriter, r *http.Request, ss *session) {
 	id, err := age.GenerateX25519Identity()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.audit(r, ss.User, "key.generate", id.Recipient().String(), "private key shown once, not stored", nil)
 	writeJSON(w, http.StatusOK, map[string]string{"publicKey": id.Recipient().String(), "privateKey": id.String()})
 }
 

@@ -44,7 +44,13 @@ export async function pve<T = any>(path: string, opts: { method?: string; form?:
 }
 
 // ---------- types ----------
-export interface Me { user: string; admin: boolean; node: string; version: string; demo: boolean }
+export interface Rights { backup: boolean; restore: boolean; configure: boolean; audit: boolean }
+export interface Me {
+  user: string; admin: boolean; rights: Rights; role: string; node: string; version: string; demo: boolean
+  privileges: { Right: keyof Rights; Privilege: string; Label: string }[]
+}
+
+export interface AuditEntry { time: string; user: string; action: string; object?: string; detail?: string; ok: boolean; error?: string; remote?: string }
 
 export interface Resource {
   id: string; type: 'qemu' | 'lxc' | 'node' | 'storage'; node: string; vmid?: number; name?: string; status: string

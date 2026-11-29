@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, Server, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, ScrollText, Server, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -9,8 +9,9 @@ import Storage from './pages/Storage'
 import Tasks from './pages/Tasks'
 import Backups from './pages/Backups'
 import Settings from './pages/Settings'
+import Audit from './pages/Audit'
 
-export const MeCtx = createContext<Me>({ user: '', admin: false, node: '', version: '', demo: false })
+export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
 
 /** Cluster resources are shared by most pages; poll once at the top. */
@@ -55,10 +56,11 @@ const NAV = [
   { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
   { id: 'backups/history', label: 'Backup history', icon: ListChecks },
   { section: 'System' },
+  { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -100,6 +102,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'tasks': body = <Tasks />; break
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
     case 'settings': body = <Settings />; break
+    case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
     default: body = <Dashboard go={go} />
   }
 
@@ -111,7 +114,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             <div className="brand-mark"><Zap size={17} color="#fff" /></div>
             <div>Pylon<small>for Proxmox VE</small></div>
           </div>
-          {NAV.map((n, i) =>
+          {NAV.filter((n) => !('right' in n) || me.rights[n.right]).map((n, i) =>
             'section' in n ? (
               <div className="nav-section" key={i}>{n.section}</div>
             ) : (
@@ -128,7 +131,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
               <div className="avatar">{me.user.slice(0, 1).toUpperCase()}</div>
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{me.user}</div>
-                <div style={{ fontSize: 11.5, color: '#717892' }}>{me.admin ? 'Administrator' : 'User'} · {me.node}</div>
+                <div style={{ fontSize: 11.5, color: '#717892' }}>{me.role || 'User'} · {me.node}</div>
               </div>
               <button className="btn ghost icon sm" style={{ color: 'inherit' }} onClick={onLogout} title="Log out" aria-label="Log out"><LogOut size={15} /></button>
             </div>

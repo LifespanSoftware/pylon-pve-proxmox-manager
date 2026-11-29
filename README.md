@@ -15,7 +15,9 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - VMs & containers: search, filter by node and state, start / shut down / reboot / stop, a detail drawer with CPU, memory and network charts (hour / day / week), the full config, and that guest's S3 backups.
 - Storage pools, cluster task list with task logs.
 - Light and dark themes. Works on a phone.
-- Signs in with your existing Proxmox account (PAM or PVE realm, TOTP supported). Every action goes through the PVE API as *you*, so Proxmox's own permissions apply.
+- Signs in with your existing Proxmox account (PAM or PVE realm, TOTP supported). Every action goes through the PVE API as *you*, so Proxmox's own permissions apply. Sign-ins survive Pylon restarts and updates.
+- **Rights from Proxmox privileges** on `/`: `VM.Backup` runs backups, `VM.Allocate` restores, `Sys.Modify` changes targets, jobs and settings, `Sys.Audit` reads the audit log. Settings → *Your access* shows what you have.
+- **Audit log** of sign-ins, changes to jobs, targets and settings, backups and restores started by hand, and deletions, with filters and CSV export. Secrets are never written to it.
 
 **S3 backups**
 - **Streams with no local staging.** `vzdump --stdout` → [age](https://age-encryption.org) encryption → S3 multipart upload. You don't need free disk space the size of the VM.
@@ -150,4 +152,4 @@ See [ROADMAP.md](ROADMAP.md). Next up: testing against a real Proxmox VE in CI, 
 - **Backup size is capped by part size.** S3 allows 10,000 parts per upload, so the default 64 MiB part gives at most ~625 GiB per archive. Raise the part size on the target for larger guests (512 MiB → ~5 TiB). One part is buffered in RAM.
 - **Restore stages the archive** in the dump directory (default `/var/lib/vz/dump`) before handing it to `qmrestore` / `pct restore`, so you need that much free space there temporarily.
 - **Not a full PVE UI replacement (yet).** It doesn't create VMs or manage networking, firewall, HA, Ceph or users. The console button opens Proxmox's noVNC. Keep the stock UI (:8006) for those.
-- Login sessions are in memory; restarting Pylon logs everyone out.
+- Rights are read from privileges on `/` only. Someone with `VM.Backup` on a single pool or guest can't run backups from Pylon yet.

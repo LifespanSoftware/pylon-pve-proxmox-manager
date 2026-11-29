@@ -191,13 +191,15 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
 - **Migration and HA (M):** migrate guests between nodes and show HA state
   (most useful once multi-node lands).
 - **Storage and network views (M):** read-only first, editing later.
-- **Roles in Pylon (M):** separate "can run backups", "can restore" and "can
-  change targets" rights, mapped to PVE privileges, instead of "Sys.Modify
-  means everything".
-- **Audit log (S):** who changed a job or target, started a restore, or
-  deleted history or backups.
-- **Persistent sessions (S):** keep people logged in across Pylon restarts
-  (sessions are in memory today, so every update logs everyone out).
+- ~~**Roles in Pylon (M)**~~, ~~**Audit log (S)**~~ and ~~**Persistent
+  sessions (S)**~~: done (unreleased). Follow-ups:
+  - **Rights per pool or guest (S–M):** rights come from privileges on `/`
+    only. Check `/vms/<id>` and `/pool/<name>` too, so someone with
+    VM.Backup on one pool can back it up (and only it) from Pylon.
+  - **Audit to syslog (S):** also send entries to the journal/syslog so they
+    can be shipped off the node and can't be edited by someone with root on
+    it.
+  - **Sign out everywhere (S):** list your own sessions and end the others.
 - **Prometheus metrics (S):** backup age, size, duration and failures per
   guest, for Grafana alerting.
 - **Encryption key tools (S):** key fingerprint per backup in the manifest, a

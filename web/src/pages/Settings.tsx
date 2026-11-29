@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2 } from 'lucide-react'
+import { CheckCircle2, CircleMinus } from 'lucide-react'
 import { Save } from 'lucide-react'
 import { api, Settings as S } from '../api'
 import { useMe } from '../App'
@@ -20,6 +20,22 @@ export default function Settings() {
   return (
     <div className="stack" style={{ maxWidth: 820 }}>
       <div className="page-head"><div><h1>Settings</h1><p>Pylon {me.version} on {me.node}</p></div></div>
+      <Card title="Your access">
+        <div className="stack" style={{ gap: 10 }}>
+          <div className="small">Signed in as <b>{me.user}</b> · <b>{me.role}</b>. Each right comes from a Proxmox privilege on <code>/</code>, set under <b>Datacenter → Permissions</b>. Changes there apply within an hour, or straight away when you sign in again.</div>
+          <table className="table">
+            <tbody>
+              {me.privileges.map((p) => (
+                <tr key={p.Right}>
+                  <td style={{ width: 28 }}>{me.rights[p.Right] ? <CheckCircle2 size={16} color="var(--ok)" aria-label="Allowed" /> : <CircleMinus size={16} className="muted" aria-label="Not allowed" />}</td>
+                  <td>{p.Label}</td>
+                  <td className="mono small muted">{p.Privilege}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
       <Card title="API token for scheduled backups">
         <div className="stack" style={{ gap: 14 }}>
           {f.hasApiToken && !warning ? (
@@ -63,7 +79,7 @@ export default function Settings() {
           <Field label="PVE storage ID for that directory" hint="Usually “local” for /var/lib/vz/dump"><input className="input mono" value={f.dumpStorage} onChange={(e) => set({ dumpStorage: e.target.value })} /></Field>
         </div>
       </Card>
-      {me.admin && (
+      {me.rights.configure && (
         <div className="row">
           <div className="spacer" />
           <button className="btn primary" disabled={busy} onClick={async () => {
