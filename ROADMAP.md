@@ -129,13 +129,26 @@ its own UI, jobs and history.
 2. ~~**Agent role and pairing (L)**~~: done (unreleased), with one change from
    the design above: agents long-poll over HTTPS with a per-agent secret and
    a pinned hub certificate instead of mutual TLS, so they work through
-   reverse proxies and tunnels that end TLS. Still to do from this step:
-   per-agent S3 keys scoped to a prefix, and the hub offering to update
-   agents that run another version (it shows the mismatch today).
+   reverse proxies and tunnels that end TLS.
 3. ~~**Guest placement (S)**~~: done (unreleased). Nodes back up in parallel.
 4. **Multiple datacenters (M):** config, datacenter switcher, keyed IDs,
    bucket layout with migration of old keys.
 5. **Hub-down behaviour (M):** cached jobs on agents, then report-back.
+
+### Multi-node follow-ups
+- **Per-agent S3 keys (M):** today each agent receives the job's full S3
+  keys with every task. Give each agent keys scoped to its own prefix where
+  the provider supports it (AWS IAM, R2 tokens, MinIO policies), so a
+  compromised node can't read or delete another node's backups.
+- **Update agents from the hub (S):** the Nodes page shows when an agent runs
+  a different Pylon version. Add an "Update" button that tells the agent to
+  run `pylon-update`, and refuse to dispatch to agents too old for a task.
+- **Installer agent mode (S):** `install.sh --agent <hub> <code>` installs,
+  pairs and starts the agent in one step, so the node never runs a normal
+  Pylon UI on :8443 between installing and pairing.
+- **Agent rights (S):** an agent can run any task the hub sends for its node.
+  Consider limiting what it accepts (e.g. restores only when a local setting
+  allows them) for nodes in less trusted places.
 
 ## Next: backup features
 

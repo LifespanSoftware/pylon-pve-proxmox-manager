@@ -1,0 +1,36 @@
+name: Test
+
+# Runs the Go tests (with the race detector) and the web build on every pull
+# request and on pushes to main.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build the web UI
+        run: make web
+
+      - name: Vet, test and type-check
+        run: make test
+
+      - name: Race detector (backup runner and agents)
+        run: CGO_ENABLED=1 go test -race -count=1 ./internal/agent/ ./internal/backup/ ./internal/server/
