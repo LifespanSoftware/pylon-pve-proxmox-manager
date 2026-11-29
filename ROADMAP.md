@@ -49,7 +49,7 @@ Pylon currently reports failures only in its own UI. Add the PVE notification
 system (so failures go wherever PVE already sends mail or webhooks), plus
 direct email, webhook, ntfy and Gotify. Report failed runs, partial runs, a
 job that hasn't succeeded in N days, a target that's unreachable, and a token
-that can't see guests.
+that can't see guests. This is the admin standard's "Alerts" item.
 
 ### Pick the part size automatically · S
 Today the default 64 MiB part size caps a single backup at about 625 GiB
@@ -57,6 +57,84 @@ Today the default 64 MiB part size caps a single backup at about 625 GiB
 disk size before it starts, so it can choose a part size that fits (rounded up
 to a power of two and capped by available memory), or refuse up front with a
 clear message.
+
+## Admin standard
+
+To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
+
+Users and their rights come from Proxmox, so the standard's user items (users
+page, block, password reset, invites) don't apply. Pylon has no AI, so the
+Knowledge Bank item is feedback and facts only.
+
+### Core
+
+- **Login rate limit (S):** limit failed logins per IP and per account, kept
+  across restarts, with a clear "too many attempts" message. Today
+  `/api/login` passes every attempt straight to PVE. Copy Mileage Tracker
+  (`server/src/ratelimit.js`).
+- **Encrypted secrets (S):** store the S3 secret keys and the PVE API token
+  encrypted (AES-256-GCM) instead of in the plain 0600 config file, and never
+  show them again once saved. Copy Knowledge Bank (`src/settings.ts`) or
+  LoopyKin (`server/utils/secret-box.ts`).
+- **Audit log:** already planned under "Later: the wider UI"; it is a core
+  item of the standard, so it should move up. It should also record Claude's
+  changes and failed logins, be searchable and exportable, and prune itself.
+  Copy LoopyKin (field-by-field changes) and Knowledge Bank (CSV export).
+- **`/health` endpoint (S):** no login needed; returns `ok` and the version,
+  and checks the data directory and the PVE API. Copy DueBright
+  (`server/routes/api/health.get.ts`).
+- **"Needs attention" on the dashboard (S):** start the Overview with what
+  needs action (failed or overdue jobs, unreachable targets, a token that
+  can't see guests, low disk), then version, uptime and disk. Copy Knowledge
+  Bank or LoopyKin.
+- **Error log with Resolve (M):** server and browser errors grouped by
+  fingerprint, with a count, first and last seen, and the stack. Resolve marks
+  one fixed and it reopens by itself if it happens again. Copy GameHubbie
+  (`src/components/AdminErrorLog.tsx`) and Mileage Tracker
+  (`server/src/errors.js`).
+- **Local folder and SMB share targets (M):** back up to a local or mounted
+  folder and to an SMB share as well as S3, each with a Test button, and the
+  same retention and restore as S3 targets. Copy Knowledge Bank or Marquee
+  (`src/backup.js`).
+- **Claude connector (M–L):** a `/mcp` endpoint with OAuth sign-in (Pylon
+  admins only), a list of connected clients and Disconnect. Standard read
+  tools `app_status`, `recent_errors`, `error_details`, `activity_log`,
+  `backups` and `scheduled_jobs`, plus Pylon's own (jobs, runs, targets). A
+  "Let Claude suggest and request changes" switch, off by default;
+  `request_*` tools that change nothing until an admin approves them in Pylon
+  (a backup run may be allowed to start at once); and `suggest_improvement`,
+  `list_suggestions` and `mark_suggestion_added` for ideas that go into this
+  roadmap. This also covers the "read-only API with a key" the Knowledge Bank
+  is waiting for, to show Pylon's backup health on its Proxmox page. Copy
+  Mileage Tracker (`server/src/connector.js`, `server/src/changes.js`) and
+  DueBright (`server/utils/mcp.ts`).
+- **In-app changelog (S):** the version is shown today; add a changelog page
+  read from `CHANGELOG.md`, the same source as the version. Copy LoopyKin or
+  CMS (`src/pages/VersionHistory.tsx`).
+- **Daily checklist (M):** each release section in `CHANGELOG.md` ends with
+  `### Try it` lines; Pylon shows them with Pass/Fail, and the connector's
+  `checklist` and `save_check` read and test them. Copy Knowledge Bank
+  (`src/checklist.ts`) or Marquee (`src/checks.js`).
+- **Knowledge Bank (S):** send feedback and lasting facts to the bank with
+  Pylon's own hub key (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`). Copy
+  Marquee (`src/knowledgebank.js`) or LoopyKin
+  (`server/utils/knowledge-bank.ts`).
+
+### Standard
+
+- **Sessions (S):** a list of signed-in devices and "sign out other devices".
+  Builds on "Persistent sessions", already planned under "Later: the wider
+  UI". Copy DueBright (`src/pages/AdminSecurity.tsx`).
+- **Alerts:** a bell in Pylon plus email or push for new errors, failed
+  backups and full disks. Covered by "Notifications", already planned under
+  "Now"; add the in-app bell. Copy Knowledge Bank (`src/notify.ts`).
+- **Email settings (S):** SMTP set in Settings, stored encrypted, with a test
+  email; Notifications' direct email uses it. Copy CMS
+  (`src/pages/AdminMailSettings.tsx`).
+
+Separate roles are already planned ("Roles in Pylon" under "Later: the wider
+UI"); the standard asks for at least admin and user, which Pylon maps from PVE
+privileges today.
 
 ## Next: multiple nodes and clusters
 
@@ -193,11 +271,12 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
 - **Storage and network views (M):** read-only first, editing later.
 - **Roles in Pylon (M):** separate "can run backups", "can restore" and "can
   change targets" rights, mapped to PVE privileges, instead of "Sys.Modify
-  means everything".
+  means everything". Part of the admin standard.
 - **Audit log (S):** who changed a job or target, started a restore, or
-  deleted history or backups.
+  deleted history or backups. Part of the admin standard (core).
 - **Persistent sessions (S):** keep people logged in across Pylon restarts
-  (sessions are in memory today, so every update logs everyone out).
+  (sessions are in memory today, so every update logs everyone out). The
+  admin standard adds a sessions list (see "Admin standard").
 - **Prometheus metrics (S):** backup age, size, duration and failures per
   guest, for Grafana alerting.
 - **Encryption key tools (S):** key fingerprint per backup in the manifest, a
