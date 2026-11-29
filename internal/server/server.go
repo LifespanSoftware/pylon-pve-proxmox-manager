@@ -34,6 +34,8 @@ type Server struct {
 	// DataDir holds sessions.json and audit.jsonl. Empty keeps both in memory.
 	DataDir string
 	Audit   *auditLog
+	// HostsFile overrides /etc/hosts when finding the node's own names (tests).
+	HostsFile string
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -75,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
+	m.HandleFunc("GET /api/login-info", s.loginInfo)
 	m.HandleFunc("GET /api/me", s.authed(s.me))
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
@@ -82,6 +85,12 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
 	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
+
+	m.HandleFunc("GET /api/users", s.need("users", s.listUsers))
+	m.HandleFunc("POST /api/users", s.need("users", s.createUser))
+	m.HandleFunc("PUT /api/users/{id}", s.need("users", s.updateUser))
+	m.HandleFunc("DELETE /api/users/{id}", s.need("users", s.deleteUser))
+	m.HandleFunc("POST /api/users/{id}/password", s.need("users", s.setPassword))
 
 	m.HandleFunc("GET /api/targets", s.authed(s.listTargets))
 	m.HandleFunc("POST /api/targets", s.need("configure", s.saveTarget))
@@ -217,9 +226,19 @@ func (s *Server) renew(ctx context.Context, ss *session) {
 
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ss, _ := s.session(r)
+		ss, key := s.session(r)
 		if ss == nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+			return
+		}
+		// Root's session ends if root becomes blocked on this address (e.g.
+		// the setting changed, or a proxy now sits in front).
+		if s.rootBlocked(r, ss.User) {
+			s.mu.Lock()
+			delete(s.sessions, key)
+			s.mu.Unlock()
+			s.saveSessions()
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": rootBlockedMsg})
 			return
 		}
 		// CSRF: state-changing calls must carry a custom header, which a
@@ -251,6 +270,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			realm = "pam"
 		}
 		user += "@" + realm
+	}
+	// Checked before asking Proxmox, so root's password can't be tried here.
+	if s.rootBlocked(r, user) {
+		s.audit(r, user, "login", "", "", errors.New("root sign-in is turned off on custom domains ("+requestHost(r)+")"))
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": rootBlockedMsg, "rootBlocked": true})
+		return
 	}
 	a, err := s.PVE.Login(r.Context(), user, in.Password, in.OTP)
 	if errors.Is(err, pve.ErrNeedTFA) {
@@ -296,7 +321,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, ss *session) {
 	rights := ss.Rights
 	s.mu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]any{"user": ss.User, "admin": rights.Configure, "rights": rights,
-		"role": rights.Role(), "privileges": RightPrivileges, "node": cfg.PVE.Node, "version": backup.Version, "demo": s.Demo})
+		"role": rights.Role(), "privileges": RightPrivileges, "node": cfg.PVE.Node, "version": backup.Version, "demo": s.Demo,
+		"host": requestHost(r), "customDomain": s.customDomain(r), "rootBlockedHere": s.rootBlockedHere(r),
+		"isRoot": isRootUser(ss.User)})
 }
 
 func (s *Server) pveProxy(w http.ResponseWriter, r *http.Request, ss *session) {

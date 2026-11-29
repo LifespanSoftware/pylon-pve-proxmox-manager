@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, CircleMinus } from 'lucide-react'
+import { CheckCircle2, CircleMinus, Globe } from 'lucide-react'
 import { Save } from 'lucide-react'
 import { api, Settings as S } from '../api'
 import { useMe } from '../App'
@@ -64,6 +64,25 @@ export default function Settings() {
             </Field>
           </div>
           <div className="small muted">Pylon checks the token with Proxmox before saving it.</div>
+        </div>
+      </Card>
+      <Card title="Sign-in on custom domains" icon={<Globe size={16} />}>
+        <div className="stack" style={{ gap: 14 }}>
+          <div className="small">
+            When Pylon is opened by a domain name, for example <code>pylon.example.com</code> through a tunnel or reverse proxy, root@pam
+            is refused so the one account that can't be limited or locked out never faces the internet. On localhost, an IP
+            address or the node's own name, root works as usual. Requests through a Cloudflare Tunnel always count as a domain.
+          </div>
+          <div className="row small" style={{ gap: 6 }}>
+            {me.customDomain
+              ? <><Globe size={14} />You're on <code>{me.host}</code>, which counts as a custom domain{me.rootBlockedHere ? ': root is refused here.' : '.'}</>
+              : <><CheckCircle2 size={14} color="var(--ok)" />You're on <code>{me.host || location.hostname}</code>, a local address: root can sign in here.</>}
+          </div>
+          <label className="check"><input type="checkbox" checked={!!f.allowRootOnCustomDomain} disabled={!me.rights.configure} onChange={(e) => set({ allowRootOnCustomDomain: e.target.checked })} />Allow root@pam on custom domains too (not recommended)</label>
+          <Field label="Also treat these names as local" hint="One per line, e.g. an internal DNS name like pve.home.lan. The node's hostname and its names in /etc/hosts are already local.">
+            <textarea className="input mono" rows={2} value={(f.localNames || []).join('\n')} disabled={!me.rights.configure}
+              onChange={(e) => set({ localNames: e.target.value.split('\n') })} spellCheck={false} />
+          </Field>
         </div>
       </Card>
       <Card title="Proxmox connection">

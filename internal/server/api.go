@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ type settingsView struct {
 	APIToken    string `json:"apiToken,omitempty"`       // write-only: "user@realm!id=secret"
 	TokenSecret string `json:"apiTokenSecret,omitempty"` // write-only: secret, with apiTokenId
 	Warning     string `json:"warning,omitempty"`
+	// Sign-in: nil leaves the setting as it is.
+	AllowRootOnCustomDomain *bool     `json:"allowRootOnCustomDomain,omitempty"`
+	LocalNames              *[]string `json:"localNames,omitempty"`
 }
 
 func (s *Server) getSettings(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -46,6 +50,9 @@ func (s *Server) settings(warning string) settingsView {
 		v.APITokenID = c.APIToken[:i]
 	}
 	v.Warning = warning
+	acc := s.Cfg.Get().Access
+	names := append([]string{}, acc.LocalNames...)
+	v.AllowRootOnCustomDomain, v.LocalNames = &acc.AllowRootOnCustomDomain, &names
 	return v
 }
 
@@ -115,6 +122,39 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, ss *session
 		return
 	}
 	before := s.Cfg.Get().PVE
+	beforeAcc := s.Cfg.Get().Access
+	var localNames []string
+	if in.LocalNames != nil {
+		for _, n := range *in.LocalNames {
+			n = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(n)), ".")
+			if n == "" {
+				continue
+			}
+			if strings.ContainsAny(n, " /:@") {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("%q isn't a host name", n))
+				return
+			}
+			if !slices.Contains(localNames, n) {
+				localNames = append(localNames, n)
+			}
+		}
+	}
+	// Don't let root lock itself out mid-session: if this change would block
+	// root on the address it's using, refuse.
+	if isRootUser(ss.User) {
+		trialCfg := s.Cfg.Get()
+		if in.AllowRootOnCustomDomain != nil {
+			trialCfg.Access.AllowRootOnCustomDomain = *in.AllowRootOnCustomDomain
+		}
+		if in.LocalNames != nil {
+			trialCfg.Access.LocalNames = localNames
+		}
+		if !trialCfg.Access.AllowRootOnCustomDomain && s.customDomainWith(r, trialCfg.Access) {
+			writeErr(w, http.StatusBadRequest, errors.New("that would sign you out: root can't use Pylon on "+requestHost(r)+
+				" with these settings. Sign in with your own administrator account, or open Pylon by the node's IP address, then change it"))
+			return
+		}
+	}
 	var token, warning string
 	if in.APIToken != "" || in.TokenSecret != "" || (in.APITokenID != "" && in.APITokenID != s.settings("").APITokenID) {
 		id := in.APITokenID
@@ -146,9 +186,21 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request, ss *session
 		if token != "" {
 			c.PVE.APIToken = token
 		}
+		if in.AllowRootOnCustomDomain != nil {
+			c.Access.AllowRootOnCustomDomain = *in.AllowRootOnCustomDomain
+		}
+		if in.LocalNames != nil {
+			c.Access.LocalNames = localNames
+		}
 		return nil
 	})
 	after := s.Cfg.Get().PVE
+	afterAcc := s.Cfg.Get().Access
+	if ch := changes(
+		"root on custom domains", allowed(beforeAcc.AllowRootOnCustomDomain), allowed(afterAcc.AllowRootOnCustomDomain),
+		"local names", strings.Join(beforeAcc.LocalNames, ", "), strings.Join(afterAcc.LocalNames, ", ")); ch != "" {
+		s.audit(r, ss.User, "settings.access", "", ch, err)
+	}
 	if token != "" {
 		s.audit(r, ss.User, "settings.token", tokenName(token), warning, err)
 	}

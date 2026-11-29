@@ -67,11 +67,23 @@ The installer downloads the latest release for the node's CPU (amd64 or arm64), 
 
 Pylon listens on **https://<node>:8443** using the node's own certificate (`/etc/pve/local/pve-ssl.pem`). If the Proxmox firewall is on, allow TCP 8443. Extra server flags go in `PYLON_ARGS` in `/etc/default/pylon`.
 
-Then, in Pylon:
+Then, in Pylon (sign in as `root`, realm *Linux PAM*, using the node's address):
 
-1. **Settings → API token.** Scheduled jobs run with nobody logged in, so they need a token. In Proxmox go to *Datacenter → Permissions → API Tokens → Add*: **User** `root@pam`, **Token ID** `pylon` (just the short name; `root@pam!pylon` is rejected there), and **untick Privilege Separation**. Proxmox then shows the full Token ID (`root@pam!pylon`) and a Secret once. Paste both into Pylon's Settings; Pylon checks the token with Proxmox before saving it. To keep Privilege Separation on, grant the token `VM.Audit`, `VM.Backup`, `VM.Allocate` and `Datastore.AllocateSpace` under *Permissions → Add → API Token Permission*.
-2. **S3 Backups → S3 targets → Add.** Pick your provider, enter the bucket and keys, then click **Test connection**.
-3. **S3 Backups → Jobs → New backup job.** Choose guests, a schedule, retention and encryption. **If you generate an age key, save the private key**: Pylon shows it once and never stores it.
+1. **Users → Add user.** Create an **Administrator** account for yourself and use it from now on. If you put Pylon on a domain name (a Cloudflare Tunnel or reverse proxy), root can't sign in there; see [Using a custom domain](#using-a-custom-domain).
+2. **Settings → API token.** Scheduled jobs run with nobody logged in, so they need a token. In Proxmox go to *Datacenter → Permissions → API Tokens → Add*: **User** `root@pam`, **Token ID** `pylon` (just the short name; `root@pam!pylon` is rejected there), and **untick Privilege Separation**. Proxmox then shows the full Token ID (`root@pam!pylon`) and a Secret once. Paste both into Pylon's Settings; Pylon checks the token with Proxmox before saving it. To keep Privilege Separation on, grant the token `VM.Audit`, `VM.Backup`, `VM.Allocate` and `Datastore.AllocateSpace` under *Permissions → Add → API Token Permission*.
+3. **S3 Backups → S3 targets → Add.** Pick your provider, enter the bucket and keys, then click **Test connection**.
+4. **S3 Backups → Jobs → New backup job.** Choose guests, a schedule, retention and encryption. **If you generate an age key, save the private key**: Pylon shows it once and never stores it.
+
+### Using a custom domain
+
+You can publish Pylon on a domain such as `pylon.example.com` through a Cloudflare Tunnel or a reverse proxy. Pylon then refuses **root@pam**, so the one account that can't be limited or locked out never faces the internet. Sign in there with an account from **Users** (realm *Proxmox VE*), ideally with two-factor sign-in set up in Proxmox (*Datacenter → Permissions → Two Factor*).
+
+- Root still works on `localhost`, any IP address, and the node's own names (its hostname and the names for it in `/etc/hosts`), so you always have a way back in from your network.
+- Pylon goes by the `X-Forwarded-Host` header when a proxy sends one, otherwise by `Host`. Any request carrying Cloudflare's `Cf-Connecting-IP` header counts as a custom domain.
+- **Settings → Sign-in on custom domains** can treat extra names as local (e.g. an internal `pve.home.lan`), or allow root everywhere (not recommended). Pylon won't save a change that would sign out the root session you're using to make it.
+- Every refused root sign-in is in the audit log.
+
+Users added in Pylon are ordinary Proxmox accounts in the `pve` realm with one role on `/`: **Administrator** (Proxmox's own role), **Operator** (a `PylonOperator` role Pylon creates: back up, restore, start and stop guests, read the audit log) or **Read-only** (Proxmox's `PVEAuditor`). Changes are made with your own Proxmox login, so Proxmox checks you're allowed to make them. Disabling or removing someone, or changing their role or password, signs them out of Pylon straight away.
 
 Config lives in `/var/lib/pylon/config.json` (mode 0600; it holds S3 secrets) and run history in `/var/lib/pylon/runs.json`.
 

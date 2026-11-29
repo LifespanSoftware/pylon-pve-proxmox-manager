@@ -24,6 +24,8 @@ type testEnv struct {
 	client  *pve.Client
 	srv     *Server
 	handler http.Handler
+	host    string            // Host header for requests; an IP unless a test changes it
+	headers map[string]string // extra request headers
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -34,7 +36,7 @@ func newEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	client := pve.New(demo.NewPVE().Start(), false)
-	e := &testEnv{t: t, dir: dir, cfg: cfg, client: client}
+	e := &testEnv{t: t, dir: dir, cfg: cfg, client: client, host: "10.0.0.11:8443"}
 	e.restart()
 	return e
 }
@@ -44,6 +46,7 @@ func newEnv(t *testing.T) *testEnv {
 func (e *testEnv) restart() {
 	run := backup.NewRunner(e.cfg, e.client, e.dir)
 	e.srv = New(e.cfg, e.client, run, backup.NewScheduler(run))
+	e.srv.HostsFile = filepath.Join(e.dir, "hosts")
 	e.handler = e.srv.Handler()
 }
 
@@ -55,6 +58,10 @@ func (e *testEnv) do(method, path, cookie string, body any) *httptest.ResponseRe
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
 	r.Header.Set("X-Pylon", "1")
 	r.Header.Set("Content-Type", "application/json")
+	r.Host = e.host
+	for k, v := range e.headers {
+		r.Header.Set(k, v)
+	}
 	if cookie != "" {
 		r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
 	}
@@ -140,7 +147,7 @@ func TestRights(t *testing.T) {
 		Rights Rights `json:"rights"`
 	}
 	_ = json.Unmarshal(e.do("GET", "/api/me", op, nil).Body.Bytes(), &me)
-	if me.Admin || me.Role != "Operator" || !me.Rights.Backup || !me.Rights.Restore || me.Rights.Configure || me.Rights.Audit {
+	if me.Admin || me.Role != "Operator" || !me.Rights.Backup || !me.Rights.Restore || me.Rights.Configure || !me.Rights.Audit || me.Rights.Users {
 		t.Fatalf("operator rights: %+v", me)
 	}
 
@@ -161,8 +168,8 @@ func TestRights(t *testing.T) {
 	if w := e.do("POST", "/api/restore", viewer, map[string]any{"targetId": "nope", "key": "k"}); w.Code != 403 {
 		t.Fatalf("viewer restore: %d", w.Code)
 	}
-	if w := e.do("GET", "/api/audit", op, nil); w.Code != 403 {
-		t.Fatalf("operator audit: %d", w.Code)
+	if w := e.do("GET", "/api/users", op, nil); w.Code != 403 {
+		t.Fatalf("operator users: %d", w.Code)
 	}
 	if w := e.do("GET", "/api/audit", viewer, nil); w.Code != 200 {
 		t.Fatalf("viewer audit: %d", w.Code)

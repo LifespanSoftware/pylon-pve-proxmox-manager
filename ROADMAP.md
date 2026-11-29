@@ -200,6 +200,9 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
     can be shipped off the node and can't be edited by someone with root on
     it.
   - **Sign out everywhere (S):** list your own sessions and end the others.
+  - ~~**Named accounts, root kept off custom domains**~~: done (unreleased).
+    Next: require two-factor sign-in for accounts used on a custom domain,
+    and a group-based option (roles on a Proxmox group instead of each user).
 - **Prometheus metrics (S):** backup age, size, duration and failures per
   guest, for Grafana alerting.
 - **Encryption key tools (S):** key fingerprint per backup in the manifest, a

@@ -21,6 +21,9 @@ type Rights struct {
 	Configure bool `json:"configure"`
 	// Audit: read the audit log. Sys.Audit.
 	Audit bool `json:"audit"`
+	// Users: add, change and remove Proxmox users from Pylon.
+	// Permissions.Modify (Proxmox also checks User.Modify itself).
+	Users bool `json:"users"`
 }
 
 // RightPrivileges maps each right to the Proxmox privilege that grants it.
@@ -29,6 +32,7 @@ var RightPrivileges = []struct{ Right, Privilege, Label string }{
 	{"restore", "VM.Allocate", "Restore guests"},
 	{"configure", "Sys.Modify", "Change targets, jobs and settings"},
 	{"audit", "Sys.Audit", "View the audit log"},
+	{"users", "Permissions.Modify", "Manage users"},
 }
 
 func (r Rights) Has(right string) bool {
@@ -41,6 +45,8 @@ func (r Rights) Has(right string) bool {
 		return r.Configure
 	case "audit":
 		return r.Audit
+	case "users":
+		return r.Users
 	}
 	return false
 }
@@ -66,6 +72,7 @@ func rightsFrom(perms map[string]map[string]int) Rights {
 		Restore:   root["VM.Allocate"] == 1,
 		Configure: root["Sys.Modify"] == 1,
 		Audit:     root["Sys.Audit"] == 1 || root["Sys.Modify"] == 1,
+		Users:     root["Permissions.Modify"] == 1 && root["User.Modify"] == 1,
 	}
 }
 

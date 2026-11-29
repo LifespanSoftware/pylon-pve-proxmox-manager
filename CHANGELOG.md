@@ -11,6 +11,26 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Added
 
+- Users page (System → Users): add, edit, disable and remove Proxmox
+  accounts, set their passwords, and give each a role: **Administrator**
+  (Proxmox's Administrator role), **Operator** (a `PylonOperator` role Pylon
+  creates: backups, restores, power actions, audit log) or **Read-only**
+  (`PVEAuditor`). Accounts are made in the `pve` realm. Every change is made
+  with your own Proxmox login and recorded in the audit log, and disabling,
+  removing, re-roling or resetting someone's password signs them out of Pylon.
+  You can't change your own role, disable or remove yourself, or change
+  root@pam's role here. Needs Permissions.Modify and User.Modify on `/`.
+- root@pam can't sign in when Pylon is opened by a domain name, such as
+  through a Cloudflare Tunnel or reverse proxy. It still works on localhost,
+  IP addresses and the node's own names (hostname and its `/etc/hosts`
+  names). Pylon checks `X-Forwarded-Host` before `Host`, and any request with
+  Cloudflare's `Cf-Connecting-IP` header counts as a custom domain. The check
+  happens before Proxmox is asked, so root's password can't be tried from the
+  domain, and an open root session ends if the address stops counting as
+  local. Settings → "Sign-in on custom domains" adds extra local names or
+  allows root everywhere; it won't save a change that would sign out the root
+  session making it. The sign-in page says when root is refused.
+
 - Separate rights instead of "Sys.Modify means everything". Each comes from
   a Proxmox privilege on `/`: **VM.Backup** runs jobs and one-off backups and
   cancels runs, **VM.Allocate** restores, **Sys.Modify** changes targets,

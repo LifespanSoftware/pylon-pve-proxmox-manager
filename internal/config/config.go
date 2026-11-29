@@ -92,9 +92,21 @@ type VzdumpOption struct {
 	Value string `json:"value"`
 }
 
+// Access controls who may sign in where.
+type Access struct {
+	// AllowRootOnCustomDomain lets root@pam sign in when Pylon is reached by
+	// a domain name rather than localhost, an IP address or the node's own
+	// name. Off by default: on a public domain, use a named account.
+	AllowRootOnCustomDomain bool `json:"allowRootOnCustomDomain,omitempty"`
+	// LocalNames are extra host names treated like the node's own name, e.g.
+	// an internal DNS name such as pve.home.lan.
+	LocalNames []string `json:"localNames,omitempty"`
+}
+
 type Config struct {
 	Listen  string   `json:"listen"`
 	PVE     PVE      `json:"pve"`
+	Access  Access   `json:"access"`
 	Targets []Target `json:"targets"`
 	Jobs    []Job    `json:"jobs"`
 	// SessionSecret signs session cookies.

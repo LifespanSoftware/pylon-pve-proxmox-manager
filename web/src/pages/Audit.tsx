@@ -12,6 +12,7 @@ const AREAS = [
   { value: 'backup', label: 'Backups' },
   { value: 'settings', label: 'Settings' },
   { value: 'history', label: 'History' },
+  { value: 'user', label: 'Users' },
 ]
 
 const LABELS: Record<string, string> = {
@@ -21,7 +22,8 @@ const LABELS: Record<string, string> = {
   'job.create': 'Created job', 'job.update': 'Edited job', 'job.delete': 'Deleted job', 'job.run': 'Ran job',
   'backup.now': 'Backed up now', 'backup.delete': 'Deleted backup', 'restore': 'Started restore',
   'run.cancel': 'Cancelled run', 'history.delete': 'Deleted history entry', 'history.delete-failed': 'Deleted failed runs',
-  'key.generate': 'Generated key pair',
+  'key.generate': 'Generated key pair', 'settings.access': 'Changed sign-in settings',
+  'user.create': 'Added user', 'user.update': 'Edited user', 'user.delete': 'Removed user', 'user.password': 'Set password',
 }
 
 export default function Audit() {
