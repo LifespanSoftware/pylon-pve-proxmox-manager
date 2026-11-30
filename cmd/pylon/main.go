@@ -17,6 +17,7 @@ import (
 	"github.com/pylon-ve/pylon/internal/demo"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/server"
+	"github.com/pylon-ve/pylon/internal/updates"
 )
 
 var version = "dev"
@@ -78,6 +79,10 @@ func main() {
 	srv := server.New(cfgStore, client, runner, sched)
 	srv.Demo = srvDemo
 	srv.Hub = hub
+	srv.Updates = updates.NewChecker()
+	if !*demoMode {
+		srv.Systemd = updates.NewSystemd()
+	}
 
 	addr := cfg.Listen
 	if *listen != "" {

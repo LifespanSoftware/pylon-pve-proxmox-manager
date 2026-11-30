@@ -161,9 +161,54 @@ type Agent struct {
 	// FlushEvery is how often progress goes to the hub (default 1 s).
 	FlushEvery time.Duration
 
-	http    *http.Client
-	mu      sync.Mutex
-	running map[string]context.CancelFunc
+	// StatusFile, if set, is rewritten after every poll and task change so
+	// pylon-update can tell the agent is up (after a restart) and whether
+	// it's busy (it won't restart Pylon mid-task).
+	StatusFile string
+
+	http      *http.Client
+	mu        sync.Mutex
+	running   map[string]context.CancelFunc
+	started   time.Time
+	connected bool
+}
+
+// Status is what an agent writes to its status file. The *Unix fields are
+// for the shell script; the file is one line of JSON.
+type Status struct {
+	Node          string    `json:"node"`
+	Version       string    `json:"version"`
+	PID           int       `json:"pid"`
+	Started       time.Time `json:"started"`
+	StartedUnix   int64     `json:"startedUnix"`
+	HeartbeatUnix int64     `json:"heartbeatUnix"`
+	Connected     bool      `json:"connected"`
+	Busy          int       `json:"busy"` // tasks running
+}
+
+func (a *Agent) writeStatus() {
+	if a.StatusFile == "" {
+		return
+	}
+	a.mu.Lock()
+	st := Status{Node: a.Cfg.Node, Version: a.Version, PID: os.Getpid(), Started: a.started.UTC(), StartedUnix: a.started.Unix(),
+		HeartbeatUnix: time.Now().Unix(), Connected: a.connected, Busy: len(a.running)}
+	a.mu.Unlock()
+	b, _ := json.Marshal(st)
+	tmp := a.StatusFile + ".tmp"
+	if os.WriteFile(tmp, append(b, '\n'), 0o644) == nil {
+		_ = os.Rename(tmp, a.StatusFile)
+	}
+}
+
+// ReadStatus reads an agent's status file.
+func ReadStatus(path string) (Status, error) {
+	var st Status
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return st, err
+	}
+	return st, json.Unmarshal(b, &st)
 }
 
 func (a *Agent) authHeader() string { return a.Cfg.ID + "." + a.Cfg.Secret }
@@ -173,6 +218,8 @@ func (a *Agent) authHeader() string { return a.Cfg.ID + "." + a.Cfg.Secret }
 func (a *Agent) Run(ctx context.Context) error {
 	a.http = httpClient(a.Cfg.Fingerprint)
 	a.running = map[string]context.CancelFunc{}
+	a.started = time.Now()
+	a.writeStatus()
 	if a.FlushEvery == 0 {
 		a.FlushEvery = time.Second
 	}
@@ -190,6 +237,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		err := post(pctx, a.http, a.Cfg.Hub+"/agent/v1/poll", a.authHeader(),
 			PollRequest{Protocol: Protocol, Version: a.Version, Node: a.Cfg.Node, Running: ids}, &resp)
 		cancel()
+		a.mu.Lock()
+		a.connected = err == nil
+		a.mu.Unlock()
+		a.writeStatus()
 		if err != nil {
 			if ctx.Err() != nil {
 				break
@@ -256,6 +307,7 @@ func (a *Agent) start(ctx context.Context, t Task) {
 	a.mu.Lock()
 	a.running[t.ID] = cancel
 	a.mu.Unlock()
+	a.writeStatus()
 	ev := &taskEvents{}
 	url := a.Cfg.Hub + "/agent/v1/tasks/" + t.ID + "/events"
 	send := func(req EventsRequest) error {
@@ -297,6 +349,7 @@ func (a *Agent) start(ctx context.Context, t Task) {
 			a.mu.Lock()
 			delete(a.running, t.ID)
 			a.mu.Unlock()
+			a.writeStatus()
 			cancel()
 		}()
 		var done Done

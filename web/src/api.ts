@@ -55,6 +55,13 @@ export interface NodeInfo {
   node: string; online: boolean; role: 'hub' | 'agent' | 'none'; agentId?: string; connected?: boolean; version?: string
   lastSeen?: string; pairedAt?: string; pairedBy?: string; remote?: string; versionMismatch?: boolean
 }
+export interface UpdateStatus {
+  current: string; release: boolean; updateAvailable?: boolean; checked?: string; latestError?: string
+  latest?: { tag: string; name: string; url: string; notes: string; published: string }
+  lastRun?: { time: string; result: string; current: string; latest: string; message: string; check: boolean }
+  failed?: string; managed: boolean; autoUpdate?: boolean; running?: boolean; nextRun?: string
+  nodes: { node: string; role: 'hub' | 'agent'; version?: string; behind: boolean }[]
+}
 export interface PylonRole { id: string; label: string; pveRole: string; help: string }
 export interface UserAccount {
   userid: string; realm: string; enabled: boolean; expire?: number; email?: string; firstname?: string; lastname?: string; comment?: string

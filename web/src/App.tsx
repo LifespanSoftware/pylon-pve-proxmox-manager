@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, LogOut, Moon, Network, ScrollText, Server, Users as UsersIcon, Settings as Cog, Sun, Zap } from 'lucide-react'
-import { api, Me, Resource, setUnauthorizedHandler, pve } from './api'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -12,6 +12,7 @@ import Settings from './pages/Settings'
 import Audit from './pages/Audit'
 import Users from './pages/Users'
 import Nodes from './pages/Nodes'
+import Updates from './pages/Updates'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -47,6 +48,19 @@ function useTheme(): [string, () => void] {
   }]
 }
 
+/** Tells this browser once that Pylon's version changed since its last visit. */
+function useJustUpdated(version: string) {
+  const key = 'pylon-seen-version'
+  const [from] = useState(() => { try { return localStorage.getItem(key) || '' } catch { return '' } })
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    // First visit: remember the version without announcing anything.
+    if (!from) { try { localStorage.setItem(key, version) } catch { /* private mode */ } }
+  }, [from, version])
+  const dismiss = () => { setHidden(true); try { localStorage.setItem(key, version) } catch { /* private mode */ } }
+  return { show: !hidden && !!from && from !== version && version !== 'dev', from, dismiss }
+}
+
 const NAV = [
   { section: 'Datacenter' },
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
@@ -61,10 +75,11 @@ const NAV = [
   { section: 'System' },
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
+  { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -89,10 +104,13 @@ export default function App() {
 function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; go: (to: string) => void; theme: string; toggleTheme: () => void; onLogout: () => void }) {
   const me = useMe()
   const res = usePoll(() => pve<Resource[]>('/cluster/resources'), 5000)
+  const upd = usePoll(() => api<UpdateStatus>('/api/updates'), 15 * 60 * 1000)
+  const justUpdated = useJustUpdated(me.version)
   const resources = res.data || []
   const guestCount = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).length
   const page = route[0]
   const current = route.join('/')
+  useEffect(() => { if (page === 'updates' && justUpdated.show) justUpdated.dismiss() }, [page, justUpdated.show])
 
   const isActive = (id: string) => {
     if (id === 'backups') return page === 'backups' && (!route[1] || route[1] === 'jobs' || route[1] === 'targets')
@@ -107,6 +125,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
     case 'settings': body = <Settings />; break
     case 'nodes': body = <Nodes />; break
+    case 'updates': body = <Updates />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
     default: body = <Dashboard go={go} />
@@ -153,9 +172,22 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             </div>
             <div className="spacer" />
             {me.demo && <span className="badge accent">Demo mode · simulated cluster</span>}
+            {upd.data?.updateAvailable && (
+              <button className="badge accent" style={{ cursor: 'pointer', border: 0 }} onClick={() => go('updates')} title="See what's new and update">
+                <CircleArrowUp size={12} />Update available: {upd.data.latest?.tag}
+              </button>
+            )}
+            {upd.data?.running && <span className="badge info"><Spinner />Updating Pylon…</span>}
             {res.error && <span className="badge err">Proxmox unreachable</span>}
             {(() => { const n = resources.filter((r) => r.type === 'node' && r.status === 'online').length; return <span className="badge"><span className="dot ok" />{n} node{n === 1 ? '' : 's'} online</span> })()}
           </header>
+          {justUpdated.show && page !== 'updates' && (
+            <div className="callout info" style={{ margin: '12px 24px 0', alignItems: 'center' }}>
+              <PartyPopper size={17} color="var(--info)" />
+              <div style={{ flex: 1 }}>Pylon was updated to <b>{me.version}</b>{justUpdated.from ? <> (from {justUpdated.from})</> : null}. <a href="#/updates" onClick={justUpdated.dismiss}>See what's new</a></div>
+              <button className="btn ghost icon sm" aria-label="Dismiss" onClick={justUpdated.dismiss}><X size={15} /></button>
+            </div>
+          )}
           <main className="content">{body}</main>
         </div>
       </div>

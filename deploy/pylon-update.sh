@@ -4,6 +4,9 @@
 # Downloads the release tarball from GitHub, checks it against SHA256SUMS,
 # swaps the binary, restarts Pylon and rolls back if it doesn't come up healthy.
 # Waits (exits 0, tries again next time) while a backup or restore is running.
+# On a node paired as an agent (agent.json in the data dir) it reads the
+# agent's status file instead of calling the web UI, which agents don't have.
+# Each run's outcome goes to update-state.json, which the hub's UI shows.
 #
 #   pylon-update                 update to the latest release if it's newer
 #   pylon-update --check         only report whether an update is available
@@ -22,6 +25,7 @@ DATA=${PYLON_DATA:-/var/lib/pylon}
 HEALTH_URL=${PYLON_HEALTH_URL:-https://127.0.0.1:8443/}
 SBIN=${PYLON_SBIN:-/usr/local/sbin}
 UNITS=${PYLON_UNIT_DIR:-/etc/systemd/system}
+HEALTH_TRIES=${PYLON_HEALTH_TRIES:-30} # seconds to wait for Pylon to come back
 
 check=0 force=0 want=""
 while [ $# -gt 0 ]; do
@@ -36,7 +40,24 @@ while [ $# -gt 0 ]; do
 done
 
 log() { echo "pylon-update: $*"; }
-die() { echo "pylon-update: $*" >&2; exit 1; }
+
+# state RESULT MESSAGE: record this run's outcome for Pylon's Updates page.
+# RESULT is one of up-to-date, available, busy, skipped, updated, rolled-back, error.
+state() {
+  [ "$check" = 1 ] && [ "$1" != available ] && [ "$1" != up-to-date ] && [ "$1" != error ] && return 0
+  mkdir -p "$DATA" 2>/dev/null || return 0
+  msg=$(printf '%s' "$2" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  printf '{"time":"%s","result":"%s","current":"%s","latest":"%s","message":"%s","check":%s}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "${current:-}" "${want:-}" "$msg" "$([ "$check" = 1 ] && echo true || echo false)" \
+    > "$DATA/update-state.json.tmp" 2>/dev/null && mv -f "$DATA/update-state.json.tmp" "$DATA/update-state.json"
+}
+die() { echo "pylon-update: $*" >&2; state error "$*"; exit 1; }
+
+# A paired node runs as an agent: no web UI, it reports through a status file.
+AGENT_STATUS=$DATA/agent-status.json
+is_agent() { [ -f "$DATA/agent.json" ]; }
+# status_field NAME: a number from the agent's one-line status file.
+status_field() { sed -n "s/.*\"$1\":\([0-9]*\).*/\1/p" "$AGENT_STATUS" 2>/dev/null | head -n 1; }
 
 case "$(uname -m)" in
   x86_64|amd64) arch=amd64 ;;
@@ -61,6 +82,7 @@ current=""
 
 if [ "$current" = "$want" ] && [ "$force" = 0 ]; then
   log "already on $want"
+  state up-to-date "already on $want"
   exit 0
 fi
 # Don't "update" to an older release unless asked for that version explicitly.
@@ -68,6 +90,7 @@ if [ -n "$current" ] && [ "$explicit" = 0 ] && [ "$force" = 0 ]; then
   newest=$(printf '%s\n%s\n' "${current#v}" "${want#v}" | sort -V | tail -n 1)
   if [ "$newest" = "${current#v}" ]; then
     log "installed $current is newer than the latest release $want; leaving it"
+    state up-to-date "installed $current is newer than the latest release $want"
     exit 0
   fi
 fi
@@ -75,17 +98,28 @@ fi
 # A release that failed to start here is skipped until it's forced or superseded.
 if [ "$force" = 0 ] && [ -f "$DATA/update-failed" ] && [ "$(cat "$DATA/update-failed")" = "$want" ]; then
   log "skipping $want: it failed to start on this node before (retry with --force)"
+  state skipped "$want failed to start on this node before, so it is skipped until a newer release (or retry with --force)"
   exit 0
 fi
 
 if [ "$check" = 1 ]; then
   log "update available: ${current:-not installed} -> $want"
+  state available "update available: ${current:-not installed} -> $want"
   exit 0
 fi
 
 # Never restart in the middle of a backup or restore: it would cut the upload.
-if [ -f "$DATA/runs.json" ] && grep -q '"status":"running"' "$DATA/runs.json"; then
+busy=0
+if is_agent; then
+  # The agent's status is fresh while it runs (rewritten at least every ~30 s).
+  beat=$(status_field heartbeatUnix); tasks=$(status_field busy)
+  if [ -n "$beat" ] && [ $(( $(date +%s) - beat )) -lt 180 ] && [ "${tasks:-0}" -gt 0 ]; then busy=1; fi
+elif [ -f "$DATA/runs.json" ] && grep -q '"status":"running"' "$DATA/runs.json"; then
+  busy=1
+fi
+if [ "$busy" = 1 ]; then
   log "a backup or restore is running; will try again next time"
+  state busy "a backup or restore was running, so the update to $want waits for the next run"
   exit 0
 fi
 
@@ -114,10 +148,17 @@ done
 [ -f "$tmp/$name/pylon-update.sh" ] && install -m 0755 "$tmp/$name/pylon-update.sh" "$SBIN/pylon-update"
 [ "$changed" = 1 ] && systemctl daemon-reload
 
+# healthy: Pylon came back. A hub answers on HEALTH_URL; an agent has no web
+# UI, so it counts as up once it has rewritten its status file since the restart.
 healthy() {
   i=0
-  while [ $i -lt 30 ]; do
-    curl -ksf -o /dev/null "$HEALTH_URL" && return 0
+  while [ $i -lt "$HEALTH_TRIES" ]; do
+    if is_agent; then
+      started=$(status_field startedUnix)
+      [ -n "$started" ] && [ "$started" -ge "$restarted" ] && return 0
+    else
+      curl -ksf -o /dev/null "$HEALTH_URL" && return 0
+    fi
     sleep 1; i=$((i + 1))
   done
   return 1
@@ -125,18 +166,24 @@ healthy() {
 
 if ! systemctl is-enabled --quiet pylon 2>/dev/null; then
   log "installed $want (service not enabled, not restarting)"
+  state updated "installed $want (the service isn't enabled, so it wasn't restarted)"
   exit 0
 fi
+restarted=$(date +%s)
 systemctl restart pylon
 if healthy; then
   rm -f "$DATA/update-failed"
   log "updated ${current:-nothing} -> $want"
+  state updated "updated ${current:-nothing} -> $want"
   exit 0
 fi
 if [ -x "$BIN.prev" ]; then
-  log "$want did not come up at $HEALTH_URL; rolling back to ${current:-previous}"
+  where=$HEALTH_URL; is_agent && where="its status file"
+  log "$want did not come up (checked $where); rolling back to ${current:-previous}"
   mv -f "$BIN.prev" "$BIN"
   systemctl restart pylon
   mkdir -p "$DATA" && echo "$want" > "$DATA/update-failed"
+  state rolled-back "$want didn't start (checked $where), so ${current:-the previous version} was put back; $want is skipped until a newer release"
+  exit 1
 fi
 die "update to $want failed (see: journalctl -u pylon)"

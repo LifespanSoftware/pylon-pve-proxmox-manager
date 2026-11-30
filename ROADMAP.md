@@ -218,9 +218,10 @@ its own UI, jobs and history.
   keys with every task. Give each agent keys scoped to its own prefix where
   the provider supports it (AWS IAM, R2 tokens, MinIO policies), so a
   compromised node can't read or delete another node's backups.
-- **Update agents from the hub (S):** the Nodes page shows when an agent runs
-  a different Pylon version. Add an "Update" button that tells the agent to
-  run `pylon-update`, and refuse to dispatch to agents too old for a task.
+- **Update agents from the hub (S):** agents update themselves daily, and the
+  Updates page shows which nodes are behind. Add an "Update" button per agent
+  that tells it to run `pylon-update` now, and refuse to dispatch to agents
+  too old for a task.
 - **Installer agent mode (S):** `install.sh --agent <hub> <code>` installs,
   pairs and starts the agent in one step, so the node never runs a normal
   Pylon UI on :8443 between installing and pairing.
