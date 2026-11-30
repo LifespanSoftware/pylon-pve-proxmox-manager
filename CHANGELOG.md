@@ -27,6 +27,16 @@ entry before tagging. The release workflow fails if the tag has no section.
   is deleted. Rules can also run every day at 04:20 (scheduled runs delete
   local backups with the API token from Settings). Each cleanup is in the
   audit log. Agent nodes aren't cleaned yet.
+- **Network** (Datacenter → Network) shows each node's bridges, Ethernet
+  ports, bonds and VLANs, and under each bridge the VMs and containers
+  connected to it: their network device, VLAN tag, MAC, state and IP
+  addresses. Addresses come live from containers and from the QEMU guest
+  agent, or from the configured static address (marked as such) when the
+  guest is stopped or has no agent. Search finds a guest by name, IP or MAC.
+  With `Sys.Modify` you can add Linux bridges and VLANs, edit an interface's
+  address, gateway, ports, VLAN awareness and comment, and remove ones no
+  guest uses. Like in Proxmox, changes wait until you **Apply
+  configuration** (or **Revert**), and Proxmox checks your permissions.
 
 ## [0.5.0] - 2026-11-30
 

@@ -52,6 +52,7 @@ type PVE struct {
 	boot   time.Time
 	acc    *access
 	vols   []*localBackup
+	net    map[string]*nodeNet
 }
 
 // localBackup is a vzdump archive on a node's backup storage (what Proxmox's
@@ -98,7 +99,7 @@ func NewPVE() *PVE {
 		return &guest{VMID: id, Type: typ, Node: node, Name: name, Status: status, Tags: tags, MaxCPU: cpu,
 			MaxMem: memG * GiB, MaxDisk: diskG * GiB, started: now.Add(-time.Duration(mrand.IntN(400000)) * time.Second), load: load}
 	}
-	p := &PVE{acc: newAccess(), vols: seedLocalBackups(now), boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
+	p := &PVE{acc: newAccess(), vols: seedLocalBackups(now), net: seedNetwork(), boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
 		g(100, "qemu", "pve1", "gateway", "running", "network;prod", 2, 2, 16, 0.08),
 		g(101, "qemu", "pve1", "home-assistant", "running", "iot;prod", 2, 4, 32, 0.12),
 		g(102, "qemu", "pve1", "nextcloud", "running", "prod", 4, 8, 200, 0.22),
@@ -297,6 +298,10 @@ func (p *PVE) Handler() http.Handler {
 		if p.storageContent(w, r, path, parts) {
 			return
 		}
+		if len(parts) >= 3 && parts[0] == "nodes" && parts[2] == "network" {
+			p.network(w, r, parts[1], parts[3:])
+			return
+		}
 
 		switch {
 		case path == "/version":
@@ -432,13 +437,24 @@ func (p *PVE) guestRoute(w http.ResponseWriter, r *http.Request, g *guest, rest 
 		data(w, t.UPID)
 	case len(rest) == 1 && rest[0] == "config":
 		if g.Type == "qemu" {
-			data(w, map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
-				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB), "net0": "virtio=BC:24:11:3A:2F:" + fmt.Sprintf("%02X", g.VMID%256) + ",bridge=vmbr0",
-				"bios": "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1})
+			cfg := map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
+				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB),
+				"bios":  "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1}
+			for k, v := range guestNets(g) {
+				cfg[k] = v
+			}
+			data(w, cfg)
 		} else {
-			data(w, map[string]any{"hostname": g.Name, "cores": g.MaxCPU, "memory": g.MaxMem >> 20, "swap": 512, "ostype": "debian",
-				"rootfs": fmt.Sprintf("local-zfs:subvol-%d-disk-0,size=%dG", g.VMID, g.MaxDisk/GiB), "net0": "name=eth0,bridge=vmbr0,ip=dhcp", "unprivileged": 1, "tags": g.Tags, "onboot": 1})
+			cfg := map[string]any{"hostname": g.Name, "cores": g.MaxCPU, "memory": g.MaxMem >> 20, "swap": 512, "ostype": "debian",
+				"rootfs": fmt.Sprintf("local-zfs:subvol-%d-disk-0,size=%dG", g.VMID, g.MaxDisk/GiB), "unprivileged": 1, "tags": g.Tags, "onboot": 1}
+			for k, v := range guestNets(g) {
+				cfg[k] = v
+			}
+			data(w, cfg)
 		}
+	case g.Type == "lxc" && len(rest) == 1 && rest[0] == "interfaces",
+		g.Type == "qemu" && len(rest) == 2 && rest[0] == "agent" && rest[1] == "network-get-interfaces":
+		p.guestIPs(w, g)
 	case len(rest) == 1 && rest[0] == "rrddata":
 		p.rrd(w, r, func(t time.Time) map[string]any {
 			return map[string]any{"cpu": p.cpu(g, t), "mem": p.mem(g, t), "maxmem": g.MaxMem, "netin": 4e5 * wave(t, g.VMID+1, g.load+0.1), "netout": 2e5 * wave(t, g.VMID+2, g.load+0.1), "diskread": 1e6 * wave(t, g.VMID+3, g.load), "diskwrite": 6e5 * wave(t, g.VMID+4, g.load)}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Eraser, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Eraser, EthernetPort, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -14,6 +14,7 @@ import Users from './pages/Users'
 import Nodes from './pages/Nodes'
 import Updates from './pages/Updates'
 import Cleanup from './pages/Cleanup'
+import NetworkPage from './pages/Network'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -67,6 +68,7 @@ const NAV = [
   { id: 'dashboard', label: 'Overview', icon: LayoutDashboard },
   { id: 'guests', label: 'Virtual machines', icon: Server, count: 'guests' },
   { id: 'storage', label: 'Storage', icon: HardDrive },
+  { id: 'network', label: 'Network', icon: EthernetPort },
   { id: 'tasks', label: 'Tasks', icon: Activity },
   { id: 'nodes', label: 'Nodes', icon: Network },
   { section: 'Protection' },
@@ -81,7 +83,7 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -123,6 +125,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
   switch (page) {
     case 'guests': body = <Guests selected={route[1]} go={go} />; break
     case 'storage': body = <Storage />; break
+    case 'network': body = <NetworkPage />; break
     case 'tasks': body = <Tasks />; break
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
     case 'settings': body = <Settings />; break

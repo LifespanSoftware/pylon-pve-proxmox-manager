@@ -14,6 +14,7 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - Overview: cluster CPU, memory, storage and backup health, per-node gauges and live charts.
 - VMs & containers: search, filter by node and state, start / shut down / reboot / stop, a detail drawer with CPU, memory and network charts (hour / day / week), the full config, and that guest's S3 backups.
 - Storage pools, cluster task list with task logs.
+- Network: each node's bridges, NICs, bonds and VLANs with the guests on each bridge and their IP addresses (live from containers and the guest agent); add and edit bridges and VLANs, then apply or revert.
 - Light and dark themes. Works on a phone.
 - Signs in with your existing Proxmox account (PAM or PVE realm, TOTP supported). Every action goes through the PVE API as *you*, so Proxmox's own permissions apply. Sign-ins survive Pylon restarts and updates.
 - **Rights from Proxmox privileges** on `/`: `VM.Backup` runs backups, `VM.Allocate` restores, `Sys.Modify` changes targets, jobs and settings, `Sys.Audit` reads the audit log. Settings → *Your access* shows what you have.

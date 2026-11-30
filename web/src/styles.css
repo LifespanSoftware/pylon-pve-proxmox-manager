@@ -311,3 +311,9 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
 .cleanup-rule { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 6px 16px; align-items: center; }
 .cleanup-rule .full { grid-column: 1 / -1; padding-left: 24px; }
 @media (max-width: 700px) { .cleanup-rule { grid-template-columns: 1fr; } .cleanup-rule > .row { padding-left: 24px; } }
+
+/* Network: a bridge's facts above its guest table. */
+.net-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 16px; margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.net-facts dt { font-size: 12px; color: var(--text-3); }
+.net-facts dd { margin: 2px 0 0; font-size: 13px; word-break: break-word; }
+@media (max-width: 700px) { .net-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
