@@ -39,6 +39,17 @@ entry before tagging. The release workflow fails if the tag has no section.
   (agents included), and can be downloaded or taken by hand from the page.
 - Backup history shows library transfers and host config copies, with a
   **Library & hosts** filter.
+- **Download a backup** to your computer from the Restore tab: as stored
+  (the `.age` file) or decrypted on the way with the private key or
+  passphrase. The key is checked before anything is sent and never appears
+  in a URL; each download link works once, for two minutes.
+- **Upload a backup** from your computer (Restore → Upload backup): a vzdump
+  archive with vzdump's own name, e.g. from an old server or an earlier
+  download. It's encrypted on the way like a job of your choice, to a public
+  key, with a passphrase, or not at all (already-encrypted `.age` files are
+  stored as they are), with progress and cancel. It then lists, checks and
+  restores like any other backup. Nothing is left in the bucket if an upload
+  is cancelled or cut short, and an existing backup is never overwritten.
 
 - **Host cleanup** (System → Host cleanup) frees disk space on the node
   Pylon runs on. Nothing in S3 is touched. Each rule is optional:

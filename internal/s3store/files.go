@@ -193,3 +193,15 @@ func (s *Store) DeleteFile(ctx context.Context, rel string) error {
 	_ = s.cli.RemoveObject(ctx, s.t.Bucket, s.key(rel+".manifest.json"), minio.RemoveObjectOptions{})
 	return nil
 }
+
+// Exists reports whether an object is in the bucket.
+func (s *Store) Exists(ctx context.Context, rel string) (bool, error) {
+	_, err := s.cli.StatObject(ctx, s.t.Bucket, s.key(rel), minio.StatObjectOptions{})
+	if err == nil {
+		return true, nil
+	}
+	if minio.ToErrorResponse(err).Code == "NoSuchKey" || minio.ToErrorResponse(err).StatusCode == 404 {
+		return false, nil
+	}
+	return false, err
+}

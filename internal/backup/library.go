@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"filippo.io/age"
 
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
@@ -159,4 +163,19 @@ func (c ctxReader) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return c.r.Read(p)
+}
+
+// Recipient is the age recipient (and its manifest name) for a job's
+// encryption settings; nil when the job doesn't encrypt.
+func Recipient(job config.Job) (age.Recipient, string, error) { return recipient(job) }
+
+// Identity turns an age private key or a passphrase into an age identity.
+func Identity(privateKey, passphrase string) (age.Identity, error) {
+	if strings.TrimSpace(privateKey) != "" {
+		return age.ParseX25519Identity(strings.TrimSpace(privateKey))
+	}
+	if passphrase != "" {
+		return age.NewScryptIdentity(passphrase)
+	}
+	return nil, errors.New("give the age private key or the passphrase")
 }

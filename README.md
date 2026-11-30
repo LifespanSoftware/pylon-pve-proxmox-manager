@@ -26,6 +26,7 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - **Client-side encryption.** Choose an age public key (recommended: only the public key lives on the host) or a passphrase. The bucket only ever holds ciphertext.
 - **Retention like Proxmox Backup Server.** keep-last / daily / weekly / monthly / yearly, pruned after each successful run. A guest whose latest backup failed is never pruned.
 - **Scheduled jobs**: daily at a set time, chosen weekdays, monthly, every few hours, hourly or custom cron, with a preview of the next runs in the node's time zone; per-guest or "all guests on this node" with exclusions, snapshot / suspend / stop mode, zstd / gzip / lzo, bandwidth limit.
+- **Download and upload backups**: download any backup to your computer (as stored, or decrypted on the way) and upload vzdump files from elsewhere into a bucket, encrypted on the way.
 - **One-click restore**: as a new VMID (with fresh MAC addresses) or over the original, to any storage, with an optional start afterwards. It checks for VMID conflicts before downloading anything.
 - **Advanced vzdump options** per job or per one-off backup (I/O priority, read limit, excluded paths for containers, fleecing…), limited to options that are safe with streaming to S3.
 - **Run history** with live per-guest progress and a log, plus cancel. Finished runs can be deleted one at a time, or all failed runs at once.

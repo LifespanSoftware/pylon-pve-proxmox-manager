@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, CalendarClock, Disc3, ServerCog, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
+import { ArchiveRestore, CalendarClock, Disc3, Download, ServerCog, Upload, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
 import { api, Backup, Job, Manifest, OptionSpec, Run, Target, Verification, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
 import { useBackupNodes } from './Nodes'
+import { downloadBackup, DownloadModal, UploadModal } from './Transfers'
 import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
 
 export default function Backups({ tab, go }: { tab: string; go: (to: string) => void }) {
@@ -431,6 +432,8 @@ function SnapshotsTab() {
   const [info, setInfo] = useState<Backup | null>(null)
   const [del, setDel] = useState<Backup | null>(null)
   const [check, setCheck] = useState<Backup[] | null>(null)
+  const [dl, setDl] = useState<Backup | null>(null)
+  const [upload, setUpload] = useState(false)
   const [q, setQ] = useState('')
 
   const groups = useMemo(() => {
@@ -461,10 +464,11 @@ function SnapshotsTab() {
             <ShieldCheck size={13} />Check latest ({groups.length})
           </button>
         )}
+        {me.rights.backup && target && <button className="btn sm" onClick={() => setUpload(true)}><Upload size={13} />Upload backup</button>}
       </div>
       {list.error && <Callout tone="err">{list.error}</Callout>}
       {list.loading && !list.data ? <Spinner /> : groups.length === 0 ? (
-        <Card><Empty icon={<ArchiveRestore size={20} />} title="No backups in this bucket yet">Run a backup job and its archives appear here.</Empty></Card>
+        <Card><Empty icon={<ArchiveRestore size={20} />} title="No backups in this bucket yet">Run a backup job and its archives appear here, or upload a vzdump file with Upload backup.</Empty></Card>
       ) : groups.map(([k, items]) => {
         const first = items[0]
         const name = resources.find((r) => r.vmid === first.vmid && r.type === first.type)?.name
@@ -483,6 +487,7 @@ function SnapshotsTab() {
                     <td className="actions">
                       <button className="btn sm ghost icon" title="Details" onClick={() => setInfo(b)}><FileText size={14} /></button>
                       {me.rights.backup && <button className="btn sm ghost icon" title="Check this backup" aria-label="Check this backup" onClick={() => setCheck([b])}><ShieldCheck size={14} /></button>}
+                      {me.rights.restore && <button className="btn sm ghost icon" title="Download to this computer" aria-label="Download" onClick={() => b.encrypted ? setDl(b) : downloadBackup(target, b.key).catch((e) => toast('err', e.message))}><Download size={14} /></button>}
                       {me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}
                       {me.rights.configure && <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>}
                     </td>
@@ -496,6 +501,8 @@ function SnapshotsTab() {
       {restore && <RestoreModal backup={restore} targetId={target} onClose={() => setRestore(null)} />}
       {check && <VerifyModal backups={check} targetId={target} onClose={() => { setCheck(null); list.reload() }} />}
       {info && <ManifestModal backup={info} targetId={target} onClose={() => setInfo(null)} />}
+      {dl && <DownloadModal backup={dl} targetId={target} onClose={() => setDl(null)} />}
+      {upload && <UploadModal targetId={target} onClose={() => setUpload(false)} onDone={() => { setUpload(false); list.reload() }} />}
       {del && <Confirm title="Delete this backup?" danger confirm="Delete from bucket" body={<>Permanently deletes <code>{del.key}</code> from S3. This can't be undone.</>} onClose={() => setDel(null)}
         onConfirm={async () => { await api(`/api/targets/${target}/backups?key=${encodeURIComponent(del.key)}`, { method: 'DELETE' }); toast('ok', 'Backup deleted'); list.reload() }} />}
     </div>
