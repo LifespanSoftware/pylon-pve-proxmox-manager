@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Eraser, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -13,6 +13,7 @@ import Audit from './pages/Audit'
 import Users from './pages/Users'
 import Nodes from './pages/Nodes'
 import Updates from './pages/Updates'
+import Cleanup from './pages/Cleanup'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -75,11 +76,12 @@ const NAV = [
   { section: 'System' },
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
+  { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure' },
   { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -126,6 +128,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'settings': body = <Settings />; break
     case 'nodes': body = <Nodes />; break
     case 'updates': body = <Updates />; break
+    case 'cleanup': body = me.rights.configure ? <Cleanup /> : <Dashboard go={go} />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
     default: body = <Dashboard go={go} />

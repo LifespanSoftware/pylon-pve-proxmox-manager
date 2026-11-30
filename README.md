@@ -17,6 +17,7 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - Light and dark themes. Works on a phone.
 - Signs in with your existing Proxmox account (PAM or PVE realm, TOTP supported). Every action goes through the PVE API as *you*, so Proxmox's own permissions apply. Sign-ins survive Pylon restarts and updates.
 - **Rights from Proxmox privileges** on `/`: `VM.Backup` runs backups, `VM.Allocate` restores, `Sys.Modify` changes targets, jobs and settings, `Sys.Audit` reads the audit log. Settings → *Your access* shows what you have.
+- **Host cleanup**: preview and delete old rotated logs, archived journal files, Proxmox task logs and old local vzdump backups on the node (keeping the newest per guest), by hand or daily. S3 is never touched.
 - **Audit log** of sign-ins, changes to jobs, targets and settings, backups and restores started by hand, and deletions, with filters and CSV export. Secrets are never written to it.
 
 **S3 backups**

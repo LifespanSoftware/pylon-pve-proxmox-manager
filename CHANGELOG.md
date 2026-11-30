@@ -9,6 +9,25 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- **Host cleanup** (System → Host cleanup) frees disk space on the node
+  Pylon runs on. Nothing in S3 is touched. Each rule is optional:
+  - Rotated log files under /var/log (syslog.2.gz, pveproxy/access.log.1…)
+    older than N days. Live log files are never touched.
+  - Archived systemd journal files older than N days (what
+    `journalctl --vacuum-time` does).
+  - Proxmox task logs older than N days (off by default).
+  - Local vzdump backups on the node's backup storages older than N days,
+    always keeping the newest few of each guest. They're deleted through the
+    Proxmox API, which removes their .log and .notes too; protected backups
+    and Proxmox Backup Server storages are skipped (off by default).
+
+  **Preview** lists every file and how much space it frees before anything
+  is deleted. Rules can also run every day at 04:20 (scheduled runs delete
+  local backups with the API token from Settings). Each cleanup is in the
+  audit log. Agent nodes aren't cleaned yet.
+
 ## [0.5.0] - 2026-11-30
 
 ### Before you upgrade

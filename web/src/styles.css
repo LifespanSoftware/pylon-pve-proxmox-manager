@@ -306,3 +306,8 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
   .search .input { width: 100%; }
   .kv { grid-template-columns: 1fr; }
 }
+
+/* Host cleanup rules: checkbox + inputs on one line, help below. */
+.cleanup-rule { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 6px 16px; align-items: center; }
+.cleanup-rule .full { grid-column: 1 / -1; padding-left: 24px; }
+@media (max-width: 700px) { .cleanup-rule { grid-template-columns: 1fr; } .cleanup-rule > .row { padding-left: 24px; } }

@@ -19,6 +19,7 @@ import (
 
 	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/updates"
@@ -47,6 +48,8 @@ type Server struct {
 	// Either may be nil (tests, development).
 	Updates *updates.Checker
 	Systemd *updates.Systemd
+	// Cleaner removes old logs and local backups on this node (nil: off).
+	Cleaner *cleanup.Cleaner
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -101,6 +104,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/updates", s.authed(s.getUpdates))
 	m.HandleFunc("POST /api/updates/run", s.need("configure", s.runUpdate))
 	m.HandleFunc("PUT /api/updates/auto", s.need("configure", s.setAutoUpdate))
+	m.HandleFunc("GET /api/cleanup", s.need("configure", s.getCleanup))
+	m.HandleFunc("PUT /api/cleanup", s.need("configure", s.putCleanup))
+	m.HandleFunc("POST /api/cleanup/preview", s.need("configure", s.cleanupRun(true)))
+	m.HandleFunc("POST /api/cleanup/run", s.need("configure", s.cleanupRun(false)))
 	m.HandleFunc("POST /api/agents/pair-code", s.need("configure", s.newPairCode))
 	m.HandleFunc("DELETE /api/agents/{id}", s.need("configure", s.removeAgent))
 	if s.Hub != nil {
