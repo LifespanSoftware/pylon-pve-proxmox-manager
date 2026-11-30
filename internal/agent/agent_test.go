@@ -75,6 +75,8 @@ func (e *env) startAgent(node string) (Config, context.CancelFunc) {
 	logs := filepath.Join(data, "var-log")
 	cl := &cleanup.Cleaner{Paths: cleanup.Paths{LogDir: logs, JournalDir: filepath.Join(logs, "journal"), TaskDir: filepath.Join(logs, "pve/tasks")},
 		PVE: pve.New(e.pveURL, false), Node: func() string { return node }, SkipShared: true}
+	ex.HostRoot = filepath.Join(data, "host")
+	demo.SeedHost(ex.HostRoot, node)
 	a := &Agent{Cfg: cfg, Exec: ex, Cleaner: cl, Version: "test", FlushEvery: 100 * time.Millisecond}
 	go func() { _ = a.Run(ctx) }()
 	return cfg, cancel
@@ -295,5 +297,27 @@ func TestCleanupThroughAgent(t *testing.T) {
 	defer c2()
 	if _, err := e.hub.Cleanup(short, "pve9", CleanupSpec{Rules: rules}); err == nil {
 		t.Error("cleanup on a node without an agent should fail")
+	}
+}
+
+func TestHostConfigThroughAgent(t *testing.T) {
+	e := newEnv(t)
+	_, stop := e.startAgent("pve2")
+	defer stop()
+	_ = e.cs.Update(func(c *config.Config) error {
+		c.HostBackup = config.HostBackup{Enabled: true, TargetID: "t", Keep: 3, EncryptPassphrase: "pw"}
+		return nil
+	})
+	id, err := e.run.StartHostBackup([]string{"pve2"}, token, "manual", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := e.wait(id)
+	if run.Status != "ok" || run.Guests[0].Key == "" {
+		full, _ := e.run.Get(id)
+		t.Fatalf("status %s: %+v\n%s", run.Status, run.Guests[0], strings.Join(full.Log, "\n"))
+	}
+	if !strings.HasPrefix(run.Guests[0].Key, "hosts/pve2/pylon-host-pve2-") {
+		t.Fatalf("key %s", run.Guests[0].Key)
 	}
 }

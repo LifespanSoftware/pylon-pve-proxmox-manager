@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Eraser, EthernetPort, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Disc3, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -15,6 +15,8 @@ import Nodes from './pages/Nodes'
 import Updates from './pages/Updates'
 import Cleanup from './pages/Cleanup'
 import NetworkPage from './pages/Network'
+import Library from './pages/Library'
+import HostConfig from './pages/HostConfig'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -75,6 +77,8 @@ const NAV = [
   { id: 'backups', label: 'S3 Backups', icon: CloudUpload },
   { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
   { id: 'backups/history', label: 'Backup history', icon: ListChecks },
+  { id: 'library', label: 'ISO library', icon: Disc3 },
+  { id: 'hostconfig', label: 'Host config', icon: ServerCog },
   { section: 'System' },
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
@@ -83,7 +87,7 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -126,6 +130,8 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'guests': body = <Guests selected={route[1]} go={go} />; break
     case 'storage': body = <Storage />; break
     case 'network': body = <NetworkPage />; break
+    case 'library': body = <Library go={go} />; break
+    case 'hostconfig': body = <HostConfig go={go} />; break
     case 'tasks': body = <Tasks />; break
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
     case 'settings': body = <Settings />; break

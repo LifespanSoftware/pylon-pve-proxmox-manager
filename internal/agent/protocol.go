@@ -30,10 +30,12 @@ const Protocol = 1
 
 type Task struct {
 	ID      string              `json:"id"`
-	Kind    string              `json:"kind"` // backup | restore | cleanup
+	Kind    string              `json:"kind"` // backup | restore | cleanup | library | host
 	Backup  *backup.BackupSpec  `json:"backup,omitempty"`
 	Restore *backup.RestoreSpec `json:"restore,omitempty"`
 	Cleanup *CleanupSpec        `json:"cleanup,omitempty"`
+	Library *backup.LibrarySpec `json:"library,omitempty"`
+	Host    *backup.HostSpec    `json:"host,omitempty"`
 }
 
 // CleanupSpec asks an agent to clean up its own node (or preview it).
@@ -79,9 +81,11 @@ type EventsRequest struct {
 }
 
 type Done struct {
-	Error   string               `json:"error,omitempty"`
-	Backup  *backup.BackupResult `json:"backup,omitempty"`
-	Cleanup *cleanup.Report      `json:"cleanup,omitempty"`
+	Error   string                `json:"error,omitempty"`
+	Backup  *backup.BackupResult  `json:"backup,omitempty"`
+	Cleanup *cleanup.Report       `json:"cleanup,omitempty"`
+	Library *backup.LibraryResult `json:"library,omitempty"`
+	Host    *backup.HostResult    `json:"host,omitempty"`
 }
 
 type EventsResponse struct {

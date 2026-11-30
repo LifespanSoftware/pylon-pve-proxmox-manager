@@ -32,6 +32,8 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - **Backup checks without restoring**: Pylon downloads an archive and checks its size and SHA-256 against the manifest, that it decrypts (when it has the key), decompresses, and that the VM image or container archive inside reads through. Run it on one backup or the latest of each guest, or after every upload with a job option.
 - **Manifest per backup** (SHA-256, guest name, job, encryption, duration) stored next to the archive.
 - Provider presets with a **Test connection** button that checks real write access.
+- **ISO & template library** in S3: upload install images and container templates from any node, send them to any node's storage, checked by SHA-256.
+- **Host config backup**: a daily encrypted copy of each node's `/etc/pve`, network, SSH host keys, apt sources, package list and more, with a restore guide inside.
 
 Bucket layout (readable without Pylon):
 

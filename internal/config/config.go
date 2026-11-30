@@ -115,6 +115,8 @@ type Config struct {
 	// Cleanup removes old logs and old local vzdump backups from the node
 	// Pylon runs on (never anything in S3).
 	Cleanup Cleanup `json:"cleanup"`
+	// HostBackup copies each node's own configuration to S3.
+	HostBackup HostBackup `json:"hostBackup"`
 	// SessionSecret signs session cookies.
 	SessionSecret string `json:"sessionSecret"`
 }
@@ -146,6 +148,22 @@ type Cleanup struct {
 	Backups BackupCleanup `json:"backups"`
 }
 
+// HostBackup is the daily copy of every node's configuration (/etc/pve,
+// network, hosts, SSH host keys, apt sources, package list…) to S3. It holds
+// secrets, so it is always encrypted: to an age public key (recommended) or
+// a passphrase.
+type HostBackup struct {
+	Enabled  bool   `json:"enabled"`
+	TargetID string `json:"targetId"`
+	Schedule string `json:"schedule"` // cron, in the node's time zone
+	// Keep is how many copies of each node are kept; older ones are deleted.
+	Keep              int    `json:"keep"`
+	EncryptRecipient  string `json:"encryptRecipient,omitempty"`
+	EncryptPassphrase string `json:"encryptPassphrase,omitempty"`
+	// ExtraPaths are more files or folders to include, absolute paths.
+	ExtraPaths []string `json:"extraPaths,omitempty"`
+}
+
 // DefaultCleanup is what a new install (or one from before cleanup) starts with.
 func DefaultCleanup() Cleanup {
 	return Cleanup{
@@ -172,9 +190,10 @@ func Defaults() Config {
 			DumpStorage: "local",
 			VzdumpPath:  "vzdump",
 		},
-		Targets: []Target{},
-		Jobs:    []Job{},
-		Cleanup: DefaultCleanup(),
+		Targets:    []Target{},
+		Jobs:       []Job{},
+		Cleanup:    DefaultCleanup(),
+		HostBackup: HostBackup{Schedule: "40 3 * * *", Keep: 14},
 	}
 }
 

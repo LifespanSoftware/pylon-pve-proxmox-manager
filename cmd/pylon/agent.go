@@ -164,9 +164,10 @@ func demoAgent(hub *agent.Hub, cs *config.Store, client *pve.Client, dataDir, ad
 	_ = os.MkdirAll(dir, 0o711)
 	pc := cs.Get().PVE
 	pc.Node, pc.DumpDir = "pve2", filepath.Join(dir, "dump")
-	ex := &backup.LocalExecutor{PVE: client, DataDir: dir, Conf: func() config.PVE { return pc }}
+	client = pve.New(demoPVE.StartAs("pve2"), false) // pve2's own API, as on a real node
+	ex := &backup.LocalExecutor{PVE: client, DataDir: dir, Conf: func() config.PVE { return pc }, HostRoot: filepath.Join(dir, "demo-host")}
 	log.Printf("demo mode: an agent for pve2 is paired and running")
-	cl := &cleanup.Cleaner{Paths: demo.SeedHost(filepath.Join(dir, "demo-host")), PVE: client, Node: func() string { return "pve2" }, SkipShared: true}
+	cl := &cleanup.Cleaner{Paths: demo.SeedHost(filepath.Join(dir, "demo-host"), "pve2"), PVE: client, Node: func() string { return "pve2" }, SkipShared: true}
 	if err := (&agent.Agent{Cfg: acfg, Exec: ex, Cleaner: cl, Version: version}).Run(context.Background()); err != nil {
 		log.Printf("demo agent for pve2 stopped: %v", err)
 	}

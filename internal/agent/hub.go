@@ -258,6 +258,37 @@ func (x *remote) Backup(ctx context.Context, spec backup.BackupSpec, ev backup.E
 	return *d.Backup, nil
 }
 
+func (x *remote) Library(ctx context.Context, spec backup.LibrarySpec, ev backup.Events) (backup.LibraryResult, error) {
+	d, err := x.h.dispatch(ctx, x.node, Task{Kind: "library", Library: &spec}, ev)
+	if err != nil {
+		return backup.LibraryResult{}, oldAgent(err, x.node)
+	}
+	if d.Library == nil {
+		return backup.LibraryResult{}, errors.New("the agent reported no result")
+	}
+	return *d.Library, nil
+}
+
+func (x *remote) HostConfig(ctx context.Context, spec backup.HostSpec, ev backup.Events) (backup.HostResult, error) {
+	d, err := x.h.dispatch(ctx, x.node, Task{Kind: "host", Host: &spec}, ev)
+	if err != nil {
+		return backup.HostResult{}, oldAgent(err, x.node)
+	}
+	if d.Host == nil {
+		return backup.HostResult{}, errors.New("the agent reported no result")
+	}
+	return *d.Host, nil
+}
+
+// oldAgent turns "doesn't know task kind" from an agent that predates a
+// feature into advice.
+func oldAgent(err error, node string) error {
+	if strings.Contains(err.Error(), "doesn't know task kind") {
+		return fmt.Errorf("the agent on %s runs an older Pylon; update Pylon on %s first", node, node)
+	}
+	return err
+}
+
 func (x *remote) Restore(ctx context.Context, spec backup.RestoreSpec, ev backup.Events) error {
 	_, err := x.h.dispatch(ctx, x.node, Task{Kind: "restore", Restore: &spec}, ev)
 	return err
@@ -273,10 +304,7 @@ func (discard) AddBytes(int64)      {}
 func (h *Hub) Cleanup(ctx context.Context, node string, spec CleanupSpec) (cleanup.Report, error) {
 	d, err := h.dispatch(ctx, node, Task{Kind: "cleanup", Cleanup: &spec}, discard{})
 	if err != nil {
-		if strings.Contains(err.Error(), "doesn't know task kind") {
-			return cleanup.Report{}, fmt.Errorf("the agent on %s runs an older Pylon without cleanup; update Pylon on %s first", node, node)
-		}
-		return cleanup.Report{}, err
+		return cleanup.Report{}, oldAgent(err, node)
 	}
 	if d.Cleanup == nil {
 		return cleanup.Report{}, errors.New("the agent reported no result")

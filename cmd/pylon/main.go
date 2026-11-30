@@ -87,7 +87,8 @@ func main() {
 	}
 	paths := cleanup.DefaultPaths()
 	if *demoMode {
-		paths = demo.SeedHost(filepath.Join(*dataDir, "demo-host"))
+		paths = demo.SeedHost(filepath.Join(*dataDir, "demo-host"), "pve1")
+		runner.Local.HostRoot = filepath.Join(*dataDir, "demo-host")
 	}
 	srv.Cleaner = &cleanup.Cleaner{Paths: paths, PVE: client, Node: func() string { return cfgStore.Get().PVE.Node }}
 	srv.StartCleanupLoop(context.Background())
@@ -119,8 +120,14 @@ func main() {
 	log.Fatal(hs.ListenAndServeTLS(*cert, *key))
 }
 
+// demoPVE is the demo's simulated cluster (the demo agent talks to it as pve2).
+var demoPVE *demo.PVE
+
 func setupDemo(cs *config.Store, dataDir string) error {
-	pveURL := demo.NewPVE().Start()
+	demoPVE = demo.NewPVE()
+	demoPVE.FilesDir = filepath.Join(dataDir, "demo-storage")
+	demo.SeedFiles(demoPVE.FilesDir)
+	pveURL := demoPVE.Start()
 	s3addr, err := demo.StartS3("pylon-backups")
 	if err != nil {
 		return err

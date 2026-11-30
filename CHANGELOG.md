@@ -11,6 +11,26 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Added
 
+- **ISO & template library** (Protection → ISO library) keeps install images
+  and container templates in an S3 target (`library/iso/…`,
+  `library/vztmpl/…`), each with a SHA-256 manifest. Pick files on any node
+  with Pylon and upload them; send library files to any node's storage
+  (local or shared), where they're checked against the manifest before
+  they're saved. A file that doesn't match is never kept, and nothing is
+  overwritten unless you tick Replace. The node streams straight to and from
+  S3, through its agent on other nodes.
+- **Host config backup** (Protection → Host config) copies each node's own
+  configuration to S3 every day: `/etc/pve` (guest and cluster config,
+  storage, users, certificates), network, hosts, DNS, fstab, SSH host keys
+  and root's authorized keys, apt sources, kernel and module options, cron,
+  and any extra paths you add, plus Pylon's settings, the installed package
+  list, the Proxmox version, the disk/ZFS/LVM layout and a step-by-step
+  `pylon/RESTORE.md`. Copies are always encrypted (age public key or
+  passphrase), keep the newest N per node, run on every node at once
+  (agents included), and can be downloaded or taken by hand from the page.
+- Backup history shows library transfers and host config copies, with a
+  **Library & hosts** filter.
+
 - **Host cleanup** (System → Host cleanup) frees disk space on the node
   Pylon runs on. Nothing in S3 is touched. Each rule is optional:
   - Rotated log files under /var/log (syslog.2.gz, pveproxy/access.log.1…)

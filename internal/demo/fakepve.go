@@ -53,6 +53,11 @@ type PVE struct {
 	acc    *access
 	vols   []*localBackup
 	net    map[string]*nodeNet
+
+	// FilesDir, if set, holds the demo's ISO and template storages as real
+	// folders: <FilesDir>/<node>/<storage>/template/{iso,cache} for local
+	// storage and <FilesDir>/shared/<storage>/… for shared storage.
+	FilesDir string
 }
 
 // localBackup is a vzdump archive on a node's backup storage (what Proxmox's
@@ -244,8 +249,12 @@ func (p *PVE) find(node, typ string, vmid int) *guest {
 	return nil
 }
 
-// Handler serves /api2/json/...
-func (p *PVE) Handler() http.Handler {
+// Handler serves /api2/json/... as seen from the first node.
+func (p *PVE) Handler() http.Handler { return p.HandlerAs("pve1") }
+
+// HandlerAs serves the API as seen from node: in a real cluster each node's
+// API is local, which matters for storage paths (/storage/<id>).
+func (p *PVE) HandlerAs(self string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -295,6 +304,10 @@ func (p *PVE) Handler() http.Handler {
 			return
 		}
 
+		if len(parts) == 2 && parts[0] == "storage" && r.Method == http.MethodGet {
+			p.storageConfig(w, self, parts[1])
+			return
+		}
 		if p.storageContent(w, r, path, parts) {
 			return
 		}
@@ -492,6 +505,12 @@ func (p *PVE) Start() string {
 	return srv.URL
 }
 
+// StartAs serves the API as seen from node (for a demo agent on that node).
+func (p *PVE) StartAs(node string) string {
+	srv := httptest.NewServer(p.HandlerAs(node))
+	return srv.URL
+}
+
 // FakeVzdump imitates `vzdump <vmid> --stdout ...`: progress on stderr,
 // a few MiB of compressible data on stdout.
 // fakeLXC are the demo's containers; fake vzdump writes a tar for them.
@@ -567,6 +586,8 @@ func (p *PVE) storageContent(w http.ResponseWriter, r *http.Request, path string
 	on := func(v *localBackup) bool { return v.Storage == storage && (shared || v.Node == node) }
 	volid := strings.Join(parts[5:], "/")
 	switch {
+	case r.Method == http.MethodGet && volid == "" && (r.URL.Query().Get("content") == "iso" || r.URL.Query().Get("content") == "vztmpl"):
+		data(w, p.files(node, storage, r.URL.Query().Get("content")))
 	case r.Method == http.MethodGet && volid == "":
 		out := []*localBackup{}
 		for _, v := range p.vols {

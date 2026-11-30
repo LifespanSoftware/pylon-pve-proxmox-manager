@@ -317,3 +317,9 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
 .net-facts dt { font-size: 12px; color: var(--text-3); }
 .net-facts dd { margin: 2px 0 0; font-size: 13px; word-break: break-word; }
 @media (max-width: 700px) { .net-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Library and host config: file and node icons, long file names. */
+.guest-icon.iso { background: color-mix(in srgb, var(--chart-3, var(--accent)) 16%, transparent); color: var(--chart-3, var(--accent)); }
+.guest-icon.vztmpl { background: color-mix(in srgb, var(--chart-2) 16%, transparent); color: var(--chart-2); }
+.guest-icon.host { background: var(--bg-sunken); color: var(--text-2); }
+.lib-name { word-break: break-all; }

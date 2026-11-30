@@ -290,30 +290,31 @@ already has, and look after the nodes themselves.
 files, task logs and old local vzdump backups, previewed first, by hand or
 daily, on every node through its agent.
 
-### ISO and template library in S3 · M
+### ~~ISO and template library in S3~~ · done (unreleased)
 A **Library** in each S3 target for ISO images and container templates
 (`<prefix>/library/iso/…`, `<prefix>/library/vztmpl/…`, each with a SHA-256
 manifest next to it).
 - **Upload:** pick ISOs and templates from any node's storage; the node (hub
   or agent) streams them straight to the bucket, like backups.
-- **Send to node:** Pylon gives Proxmox a short-lived presigned URL and the
-  node fetches it with its own `download-url` API, checksum included. Nothing
-  passes through Pylon and no staging space is needed, so a new or rebuilt
-  node gets its install media in a couple of clicks.
-- **With cleanup:** a cleanup rule removes local ISOs and templates that are
-  safely in the Library and unused (no guest has them attached) for N days.
+- **Send to node:** the node (hub or agent) downloads straight from S3 into
+  the storage's folder and checks the SHA-256 before the file appears. (Built
+  this way instead of Proxmox's `download-url`, which needs extra privileges
+  and can't reach a bucket with a self-signed certificate.)
+- **Still to do, with cleanup:** a cleanup rule that removes local ISOs and
+  templates that are safely in the Library and unused (no guest has them
+  attached) for N days.
 - VM templates are guests, so S3 backup jobs already cover them; mention that
   in the Library page.
 
-### Host config backup · S–M
+### ~~Host config backup~~ · done (unreleased)
 A daily copy of each node's own configuration to S3: `/etc/pve` (guest and
 cluster config, storage.cfg, users and permissions), `/etc/network/interfaces`,
 `/etc/hosts`, `/etc/resolv.conf`, SSH host keys, `/etc/apt` sources and the
 list of installed packages. Encrypted like backups, with its own retention.
 Guests are backed up but the node isn't, and rebuilding a dead node is the slow
-part of a recovery. Add a "rebuild this node" guide that uses the copy.
-Shares the upload, manifest and listing code with the Library, so build the
-two together.
+part of a recovery. Each copy has a "rebuild this node" guide inside
+(pylon/RESTORE.md). Follow-ups: browse and diff copies in the UI ("what
+changed in /etc/pve since last week"), and restore single files to a node.
 
 ### Node health · M
 One page (and an Overview summary) with what needs looking after on each

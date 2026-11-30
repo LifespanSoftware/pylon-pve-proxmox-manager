@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, CalendarClock, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
+import { ArchiveRestore, CalendarClock, Disc3, ServerCog, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
 import { api, Backup, Job, Manifest, OptionSpec, Run, Target, Verification, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
@@ -619,15 +619,15 @@ function HistoryTab() {
   const toast = useToast()
   const runs = usePoll(() => api<Run[]>('/api/runs'), 4000)
   const [open, setOpen] = useState<string | null>(null)
-  const [kind, setKind] = useState<'all' | 'backup' | 'restore' | 'verify' | 'failed'>('all')
+  const [kind, setKind] = useState<'all' | 'backup' | 'restore' | 'verify' | 'files' | 'failed'>('all')
   const [confirmFailed, setConfirmFailed] = useState(false)
   const [del, setDel] = useState<Run | null>(null)
-  const list = (runs.data || []).filter((r) => kind === 'all' || (kind === 'failed' ? r.status === 'error' : r.kind === kind))
+  const list = (runs.data || []).filter((r) => kind === 'all' || (kind === 'failed' ? r.status === 'error' : kind === 'files' ? r.kind === 'library' || r.kind === 'host' : r.kind === kind))
   const failed = (runs.data || []).filter((r) => r.status === 'error').length
   return (
     <div className="stack">
       <div className="row wrap">
-        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'verify', label: 'Checks' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
+        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'verify', label: 'Checks' }, { value: 'files', label: 'Library & hosts' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
         {me.rights.configure && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
         <div className="spacer" />
         <RunTimeline runs={runs.data || []} />
@@ -642,7 +642,7 @@ function HistoryTab() {
                 const end = r.finished ? Date.parse(r.finished) : Date.now()
                 return (
                   <tr key={r.id} className="clickable" onClick={() => setOpen(r.id)}>
-                    <td><div className="row">{r.kind === 'restore' ? <RotateCcw size={14} className="muted" /> : r.kind === 'verify' ? <ShieldCheck size={14} className="muted" /> : <CloudUpload size={14} className="muted" />}<b>{r.jobName}</b></div></td>
+                    <td><div className="row">{r.kind === 'restore' ? <RotateCcw size={14} className="muted" /> : r.kind === 'verify' ? <ShieldCheck size={14} className="muted" /> : r.kind === 'library' ? <Disc3 size={14} className="muted" /> : r.kind === 'host' ? <ServerCog size={14} className="muted" /> : <CloudUpload size={14} className="muted" />}<b>{r.jobName}</b></div></td>
                     <td><RunBadge status={r.status} /></td>
                     <td className="muted">{g.filter((x) => x.status === 'ok').length}/{g.length}{g.some((x) => x.status === 'error') && <span style={{ color: 'var(--err)' }}> · {g.filter((x) => x.status === 'error').length} failed</span>}</td>
                     <td className="muted">{bytes(g.reduce((a, x) => a + x.bytes, 0))}</td>
@@ -713,16 +713,16 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
             <table className="table">
               <tbody>
                 {(r.guests || []).map((g) => (
-                  <Fragment key={g.vmid}>
+                  <Fragment key={g.vmid || g.name}>
                     <tr>
-                      <td><div className="guest-name"><GuestIcon type={g.type} /><div>{g.vmid} {g.name}{g.node && <div className="small muted" style={{ fontWeight: 400 }}>on {g.node}</div>}</div></div></td>
-                      <td>{g.status === 'running' ? <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />uploading</span> : <StatusBadge status={g.status} />}</td>
+                      <td><div className="guest-name"><GuestIcon type={g.type} /><div>{g.vmid ? `${g.vmid} ` : ''}{g.name}{g.node && <div className="small muted" style={{ fontWeight: 400 }}>on {g.node}</div>}</div></div></td>
+                      <td>{g.status === 'running' ? <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />{r.kind === 'restore' || r.jobName.startsWith('Send ') ? 'downloading' : 'uploading'}</span> : <StatusBadge status={g.status} />}</td>
                       <td className="muted">{bytes(g.bytes)}</td>
                       <td className="muted">{g.durationSeconds ? duration(g.durationSeconds) : ''}</td>
                       <td className="muted small">{g.pruned ? `${g.pruned} pruned` : ''}</td>
                     </tr>
                     {g.error && <tr><td colSpan={5} style={{ color: 'var(--err)', paddingTop: 0 }} className="small">{g.error}</td></tr>}
-                    {!g.error && g.note && <tr><td colSpan={5} style={{ paddingTop: 0 }} className="small muted"><VerifyBadge v={{ status: g.check || 'ok', detail: g.note } as Verification} compact /> {g.note}</td></tr>}
+                    {!g.error && g.note && <tr><td colSpan={5} style={{ paddingTop: 0 }} className="small muted">{g.check && <VerifyBadge v={{ status: g.check, detail: g.note } as Verification} compact />} {g.note}</td></tr>}
                   </Fragment>
                 ))}
               </tbody>
