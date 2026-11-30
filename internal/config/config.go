@@ -83,6 +83,9 @@ type Job struct {
 	BandwidthMBps int `json:"bandwidthMBps,omitempty"`
 	// Options are extra vzdump options (allowlisted, see backup.OptionSpecs).
 	Options []VzdumpOption `json:"options,omitempty"`
+	// VerifyAfter reads each new archive back from S3 and checks it (see
+	// backup.VerifyArchive) before retention runs.
+	VerifyAfter bool `json:"verifyAfter,omitempty"`
 }
 
 // VzdumpOption is one extra vzdump option, e.g. {Key: "ionice", Value: "7"}.

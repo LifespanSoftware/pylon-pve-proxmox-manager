@@ -89,17 +89,18 @@ export interface Retention { keepLast: number; keepDaily: number; keepWeekly: nu
 export interface Job {
   id: string; name: string; enabled: boolean; schedule: string; targetId: string; vmids: number[]; all: boolean; exclude?: number[]
   mode: string; compress: string; encryptRecipient?: string; encryptPassphrase?: string; hasPassphrase?: boolean
-  retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; next?: string; lastRun?: Run
+  retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; verifyAfter?: boolean; next?: string; lastRun?: Run
 }
 
-export interface GuestResult { vmid: number; type: string; name: string; node?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
+export interface GuestResult { vmid: number; type: string; name: string; node?: string; check?: 'ok' | 'partial' | 'failed'; note?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
 
 export interface Run {
-  id: string; kind: 'backup' | 'restore'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
+  id: string; kind: 'backup' | 'restore' | 'verify'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
   started: string; finished?: string; status: 'running' | 'ok' | 'warning' | 'error'; guests: GuestResult[] | null; log?: string[]
 }
 
-export interface Backup { key: string; node: string; type: string; vmid: number; time: string; size: number; encrypted: boolean; format: string }
+export interface Verification { key: string; status: 'ok' | 'partial' | 'failed'; checked: string; bytes: number; detail: string; error?: string; durationSeconds: number }
+export interface Backup { key: string; node: string; type: string; vmid: number; time: string; size: number; encrypted: boolean; format: string; verify?: Verification }
 
 export interface Manifest { key: string; sha256: string; size: number; guestName: string; notes?: string; job?: string; node: string; encryption?: string; created: string; durationSeconds: number; pylonVersion: string }
 

@@ -21,7 +21,7 @@ const LABELS: Record<string, string> = {
   'settings.update': 'Changed settings', 'settings.token': 'Set API token',
   'target.create': 'Added target', 'target.update': 'Edited target', 'target.delete': 'Removed target',
   'job.create': 'Created job', 'job.update': 'Edited job', 'job.delete': 'Deleted job', 'job.run': 'Ran job',
-  'backup.now': 'Backed up now', 'backup.delete': 'Deleted backup', 'restore': 'Started restore',
+  'backup.now': 'Backed up now', 'backup.verify': 'Checked backups', 'update.run': 'Started update', 'update.auto': 'Changed automatic updates', 'backup.delete': 'Deleted backup', 'restore': 'Started restore',
   'run.cancel': 'Cancelled run', 'history.delete': 'Deleted history entry', 'history.delete-failed': 'Deleted failed runs',
   'key.generate': 'Generated key pair', 'settings.access': 'Changed sign-in settings',
   'agent.code': 'Made pairing code', 'agent.pair': 'Paired agent', 'agent.remove': 'Removed agent',

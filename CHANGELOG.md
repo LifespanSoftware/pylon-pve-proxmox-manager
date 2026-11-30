@@ -9,6 +9,31 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- Backup checks: Pylon downloads a backup from S3 and checks it without
+  restoring it. The file's size and SHA-256 must match the manifest written
+  at upload (catching truncated uploads and corruption in the bucket); it
+  must decrypt (with the job's passphrase, or a private key you enter for the
+  check); it must decompress to the end (zstd, gzip); and the VM image (VMA:
+  header and every extent) or container archive (tar: every entry) inside
+  must read through. Backups encrypted to a public key get the checksum check
+  unless you give the private key; lzo archives skip the content check.
+  - **Restore** tab: a check badge on each backup, a check button per
+    backup, and **Check latest** for the newest backup of each guest.
+  - Jobs: **Check each backup after it's uploaded**. The check runs before
+    retention, so a backup that fails it never causes an older one to be
+    pruned.
+  - Checks appear in Backup history (with a **Checks** filter) and the audit
+    log, and each backup's latest result is kept in `verifications.json`.
+- The demo's fake vzdump writes real VMA and tar archives (compressed as
+  asked), so demo backups pass the checks.
+
+### Fixed
+
+- The audit log now names update actions (started an update, changed
+  automatic updates) instead of showing their internal names.
+
 ## [0.4.0] - 2026-11-30
 
 ### Before you upgrade

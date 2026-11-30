@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
-import { api, Backup, Job, Manifest, OptionSpec, Run, Target, VzdumpOption } from '../api'
+import { ArchiveRestore, CalendarClock, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
+import { api, Backup, Job, Manifest, OptionSpec, Run, Target, Verification, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
 import { useBackupNodes } from './Nodes'
@@ -226,6 +226,9 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
         <Field label="Bandwidth limit" hint="MiB/s, 0 = unlimited">
           <input className="input" type="number" min={0} value={j.bandwidthMBps || 0} onChange={(e) => set({ bandwidthMBps: parseInt(e.target.value) || 0 })} />
         </Field>
+        <Field full label="Check backups" hint={<>Downloads each new archive again and checks its checksum, that it {enc === 'key' ? 'is intact (contents need the private key, which Pylon never has)' : 'decrypts, decompresses'} and that the archive inside reads through, before old backups are pruned. Costs one download per backup.</>}>
+          <label className="check"><input type="checkbox" checked={!!j.verifyAfter} onChange={(e) => set({ verifyAfter: e.target.checked })} />Check each backup after it's uploaded</label>
+        </Field>
 
         <Field full label="Retention" hint="Same rules as Proxmox Backup Server. Older backups are deleted from the bucket after each run. All zeros keeps everything.">
           <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>
@@ -427,6 +430,7 @@ function SnapshotsTab() {
   const [restore, setRestore] = useState<Backup | null>(null)
   const [info, setInfo] = useState<Backup | null>(null)
   const [del, setDel] = useState<Backup | null>(null)
+  const [check, setCheck] = useState<Backup[] | null>(null)
   const [q, setQ] = useState('')
 
   const groups = useMemo(() => {
@@ -452,6 +456,11 @@ function SnapshotsTab() {
         <input className="input" style={{ width: 220 }} placeholder="Filter by guest…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="spacer" />
         <span className="muted small">{list.data?.length ?? 0} archives · {bytes(total)} in bucket</span>
+        {me.rights.backup && groups.length > 0 && (
+          <button className="btn sm" title="Download the newest backup of each guest and check it" onClick={() => setCheck(groups.map(([, items]) => items[0]))}>
+            <ShieldCheck size={13} />Check latest ({groups.length})
+          </button>
+        )}
       </div>
       {list.error && <Callout tone="err">{list.error}</Callout>}
       {list.loading && !list.data ? <Spinner /> : groups.length === 0 ? (
@@ -470,8 +479,10 @@ function SnapshotsTab() {
                     <td className="mono muted small ellipsis" style={{ maxWidth: 360 }}>{b.key.split('/').pop()}</td>
                     <td className="nowrap">{bytes(b.size)}</td>
                     <td>{b.encrypted ? <span className="badge accent"><Lock size={11} />age</span> : <span className="badge">plain</span>}</td>
+                    <td><VerifyBadge v={b.verify} /></td>
                     <td className="actions">
                       <button className="btn sm ghost icon" title="Details" onClick={() => setInfo(b)}><FileText size={14} /></button>
+                      {me.rights.backup && <button className="btn sm ghost icon" title="Check this backup" aria-label="Check this backup" onClick={() => setCheck([b])}><ShieldCheck size={14} /></button>}
                       {me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}
                       {me.rights.configure && <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>}
                     </td>
@@ -483,6 +494,7 @@ function SnapshotsTab() {
         )
       })}
       {restore && <RestoreModal backup={restore} targetId={target} onClose={() => setRestore(null)} />}
+      {check && <VerifyModal backups={check} targetId={target} onClose={() => { setCheck(null); list.reload() }} />}
       {info && <ManifestModal backup={info} targetId={target} onClose={() => setInfo(null)} />}
       {del && <Confirm title="Delete this backup?" danger confirm="Delete from bucket" body={<>Permanently deletes <code>{del.key}</code> from S3. This can't be undone.</>} onClose={() => setDel(null)}
         onConfirm={async () => { await api(`/api/targets/${target}/backups?key=${encodeURIComponent(del.key)}`, { method: 'DELETE' }); toast('ok', 'Backup deleted'); list.reload() }} />}
@@ -607,7 +619,7 @@ function HistoryTab() {
   const toast = useToast()
   const runs = usePoll(() => api<Run[]>('/api/runs'), 4000)
   const [open, setOpen] = useState<string | null>(null)
-  const [kind, setKind] = useState<'all' | 'backup' | 'restore' | 'failed'>('all')
+  const [kind, setKind] = useState<'all' | 'backup' | 'restore' | 'verify' | 'failed'>('all')
   const [confirmFailed, setConfirmFailed] = useState(false)
   const [del, setDel] = useState<Run | null>(null)
   const list = (runs.data || []).filter((r) => kind === 'all' || (kind === 'failed' ? r.status === 'error' : r.kind === kind))
@@ -615,7 +627,7 @@ function HistoryTab() {
   return (
     <div className="stack">
       <div className="row wrap">
-        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
+        <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'verify', label: 'Checks' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
         {me.rights.configure && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
         <div className="spacer" />
         <RunTimeline runs={runs.data || []} />
@@ -630,7 +642,7 @@ function HistoryTab() {
                 const end = r.finished ? Date.parse(r.finished) : Date.now()
                 return (
                   <tr key={r.id} className="clickable" onClick={() => setOpen(r.id)}>
-                    <td><div className="row">{r.kind === 'restore' ? <RotateCcw size={14} className="muted" /> : <CloudUpload size={14} className="muted" />}<b>{r.jobName}</b></div></td>
+                    <td><div className="row">{r.kind === 'restore' ? <RotateCcw size={14} className="muted" /> : r.kind === 'verify' ? <ShieldCheck size={14} className="muted" /> : <CloudUpload size={14} className="muted" />}<b>{r.jobName}</b></div></td>
                     <td><RunBadge status={r.status} /></td>
                     <td className="muted">{g.filter((x) => x.status === 'ok').length}/{g.length}{g.some((x) => x.status === 'error') && <span style={{ color: 'var(--err)' }}> · {g.filter((x) => x.status === 'error').length} failed</span>}</td>
                     <td className="muted">{bytes(g.reduce((a, x) => a + x.bytes, 0))}</td>
@@ -710,6 +722,7 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
                       <td className="muted small">{g.pruned ? `${g.pruned} pruned` : ''}</td>
                     </tr>
                     {g.error && <tr><td colSpan={5} style={{ color: 'var(--err)', paddingTop: 0 }} className="small">{g.error}</td></tr>}
+                    {!g.error && g.note && <tr><td colSpan={5} style={{ paddingTop: 0 }} className="small muted"><VerifyBadge v={{ status: g.check || 'ok', detail: g.note } as Verification} compact /> {g.note}</td></tr>}
                   </Fragment>
                 ))}
               </tbody>
@@ -897,5 +910,64 @@ export function ScheduleEditor({ value, onChange }: { value: string; onChange: (
           : null}
       </div>
     </div>
+  )
+}
+
+// =====================================================================
+// Backup checks
+// =====================================================================
+
+/** The latest check of a backup, as a badge with the details on hover. */
+export function VerifyBadge({ v, compact }: { v?: Verification; compact?: boolean }) {
+  if (!v) return compact ? null : <span className="small muted">not checked</span>
+  const when = v.checked ? ` · ${dateTime(v.checked)}` : ''
+  if (v.status === 'failed') return <span className="badge err" title={`${v.error}${when}`}><ShieldAlert size={11} />{compact ? '' : 'check failed'}</span>
+  if (v.status === 'partial') return <span className="badge warn" title={`${v.detail}${when}`}><ShieldQuestion size={11} />{compact ? '' : 'checksum ok'}</span>
+  return <span className="badge ok" title={`${v.detail}${when}`}><ShieldCheck size={11} />{compact ? '' : 'checked'}</span>
+}
+
+export function VerifyModal({ backups, targetId, onClose }: { backups: Backup[]; targetId: string; onClose: () => void }) {
+  const toast = useToast()
+  const [secret, setSecret] = useState('')
+  const [kind, setKind] = useState<'key' | 'pass'>('key')
+  const [busy, setBusy] = useState(false)
+  const [runId, setRunId] = useState('')
+  if (runId) return <RunModal id={runId} onClose={onClose} />
+  const encrypted = backups.filter((b) => b.encrypted).length
+  const size = backups.reduce((a, b) => a + b.size, 0)
+  return (
+    <Modal title={backups.length === 1 ? `Check backup of ${backups[0].vmid}` : `Check ${backups.length} backups`} onClose={onClose} footer={
+      <>
+        <button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try {
+            const r = await api<{ runId: string }>('/api/verify', { body: { targetId, keys: backups.map((b) => b.key), identity: kind === 'key' ? secret : '', passphrase: kind === 'pass' ? secret : '' } })
+            setRunId(r.runId)
+          } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+        }}>{busy ? <Spinner /> : <ShieldCheck size={15} />}Check {backups.length === 1 ? 'backup' : `${backups.length} backups`}</button>
+      </>
+    }>
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="small">
+          Pylon downloads {backups.length === 1 ? 'the archive' : 'each archive'} ({bytes(size)} in all) from S3 and checks, without restoring anything:
+          <ul style={{ margin: '6px 0 0', paddingLeft: 20, lineHeight: 1.7 }}>
+            <li>its size and SHA-256 match what was recorded when it was uploaded;</li>
+            <li>it decrypts, if it's encrypted and Pylon has the key;</li>
+            <li>it decompresses to the end, and the VM image (VMA) or container archive (tar) inside reads through.</li>
+          </ul>
+        </div>
+        {encrypted > 0 && (
+          <Field label={`Key for the ${encrypted === 1 ? 'encrypted backup' : `${encrypted} encrypted backups`} (optional)`}
+            hint="Without it, encrypted backups get the checksum check only. Jobs encrypted with a passphrase: enter the passphrase. Used for this check only; not stored.">
+            <div className="row">
+              <Segmented value={kind} onChange={setKind} options={[{ value: 'key', label: 'age private key' }, { value: 'pass', label: 'Passphrase' }]} />
+              <input className="input mono" type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={kind === 'key' ? 'AGE-SECRET-KEY-1…' : 'passphrase'} autoComplete="off" />
+            </div>
+          </Field>
+        )}
+        <div className="small muted">S3 providers may charge for the download. Restoring is still the only full proof that a guest boots.</div>
+      </div>
+    </Modal>
   )
 }

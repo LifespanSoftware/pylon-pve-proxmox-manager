@@ -31,12 +31,20 @@ it, go back to the plain name inside a Pylon-only subfolder of `dump/`. Until
 CI covers it, this needs one manual restore.
 
 ### Backup verification · M
-A scheduled "verify" job per target. It downloads each new archive (or a
-random sample), checks the SHA-256 against the manifest, decrypts it if it's
-encrypted, and checks the archive structure (`vma verify`, or `tar -t` for
-containers) without restoring. Results show on the Overview: "last verified 2
-days ago". It catches bucket corruption, a lost encryption key, or truncated
-uploads before you need the backup.
+~~Check a backup without restoring it~~: done (unreleased). Pylon downloads
+the archive, checks its size and SHA-256 against the manifest, decrypts it
+when it has the key, decompresses it and reads the VMA or tar inside through.
+It runs on demand (one backup, or the latest of each guest) and after each
+upload when a job has "Check each backup after it's uploaded". Results show
+next to each backup. Still to do:
+- **Scheduled checks per target (S):** e.g. weekly, the latest of each guest
+  or a random sample, without being tied to a job.
+- **Overview (S):** "last checked 2 days ago" and failed checks under "Needs
+  attention"; notifications for failed checks.
+- **Check on real archives (S):** the VMA structure check follows Proxmox's
+  `vma.h`; confirm it against real vzdump output (and against `vma verify`)
+  before relying on it, and consider running `vma verify` itself on the
+  node for VMs.
 
 ### Scheduled test restores · M
 Optionally restore the latest backup of chosen guests to a scratch VMID on a

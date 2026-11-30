@@ -137,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/backup-options", s.authed(s.backupOptions))
 	m.HandleFunc("GET /api/schedule/preview", s.authed(s.schedulePreview))
 	m.HandleFunc("POST /api/restore", s.need("restore", s.restore))
+	m.HandleFunc("POST /api/verify", s.need("backup", s.verify))
 	m.HandleFunc("POST /api/backup-now", s.need("backup", s.backupNow))
 	m.HandleFunc("POST /api/keys/generate", s.need("configure", s.genKey))
 

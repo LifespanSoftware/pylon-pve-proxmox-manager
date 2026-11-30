@@ -3,7 +3,7 @@ import { CloudUpload, ExternalLink, Play, Power, RotateCcw, Search, Server, Squa
 import { api, Backup, pve, Resource, Target, VzdumpOption } from '../api'
 import { useMe, useResources } from '../App'
 import { AreaChart, bytes, Card, Confirm, Drawer, duration, Empty, GuestIcon, Meter, Modal, pct, Segmented, Spinner, StatusBadge, Tags, useToast, usePoll, dateTime, Field } from '../ui'
-import { OptionsEditor, RestoreModal } from './Backups'
+import { OptionsEditor, RestoreModal, VerifyBadge } from './Backups'
 import { useBackupNodes } from './Nodes'
 
 type Filter = 'all' | 'running' | 'stopped'
@@ -220,6 +220,7 @@ function GuestBackups({ g }: { g: Resource }) {
                 <td>{dateTime(b.time)} {b.encrypted && <span className="badge accent" style={{ marginLeft: 6 }}>encrypted</span>}</td>
                 <td className="muted">{b.targetName}</td>
                 <td className="muted">{bytes(b.size)}</td>
+                <td><VerifyBadge v={b.verify} compact /></td>
                 <td className="actions">{me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}</td>
               </tr>
             ))}
