@@ -43,8 +43,8 @@ func TestShareLibraryPlan(t *testing.T) {
 	e, _ := newFilesEnv(t)
 	c := e.login("root@pam")
 	w := e.do("POST", "/api/library/share", c, map[string]any{"targetId": "t", "dryRun": true, "items": []backup.LibraryItem{
-		{Kind: "iso", Name: "ubuntu-24.04.3-live-server-amd64.iso"},      // only on pve1's local
-		{Kind: "iso", Name: "Win11_24H2_English_x64.iso"},                // already on the shared NAS
+		{Kind: "iso", Name: "ubuntu-24.04.3-live-server-amd64.iso"},       // only on pve1's local
+		{Kind: "iso", Name: "Win11_24H2_English_x64.iso"},                 // already on the shared NAS
 		{Kind: "vztmpl", Name: "debian-13-standard_13.1-2_amd64.tar.zst"}, // pve1 only; the NAS doesn't take templates
 	}})
 	if w.Code != 200 {
