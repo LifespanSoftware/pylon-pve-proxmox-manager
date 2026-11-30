@@ -35,6 +35,8 @@ import (
 type Executor interface {
 	Backup(ctx context.Context, spec BackupSpec, ev Events) (BackupResult, error)
 	Restore(ctx context.Context, spec RestoreSpec, ev Events) error
+	Library(ctx context.Context, spec LibrarySpec, ev Events) (LibraryResult, error)
+	HostConfig(ctx context.Context, spec HostSpec, ev Events) (HostResult, error)
 }
 
 // Events receives what an executor reports while it works.
@@ -92,6 +94,9 @@ type LocalExecutor struct {
 	// Conf returns this node's settings (node name, vzdump path, fallback
 	// staging storage). A function so the hub sees Settings changes.
 	Conf func() config.PVE
+	// HostRoot is where host config copies read files from: "" (or "/") on a
+	// real node; a scratch folder in tests and demo mode.
+	HostRoot string
 
 	active sync.Mutex // one vzdump at a time on this node
 }

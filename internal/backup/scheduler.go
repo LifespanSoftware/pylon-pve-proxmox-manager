@@ -62,7 +62,30 @@ func (s *Scheduler) Reload() {
 		}
 		s.ids[j.ID] = id
 	}
+	if hb := cfg.HostBackup; hb.Enabled && hb.Schedule != "" {
+		id, err := s.c.AddFunc(hb.Schedule, func() {
+			c := s.Runner.Cfg.Get()
+			if !c.HostBackup.Enabled {
+				return
+			}
+			if c.PVE.APIToken == "" {
+				log.Printf("host config backup skipped: no API token configured for scheduled backups")
+				return
+			}
+			if _, err := s.Runner.StartHostBackup(nil, pve.Auth{APIToken: c.PVE.APIToken}, "schedule", ""); err != nil {
+				log.Printf("host config backup: %v", err)
+			}
+		})
+		if err != nil {
+			log.Printf("host config backup: bad schedule %q: %v", hb.Schedule, err)
+		} else {
+			s.ids[HostBackupID] = id
+		}
+	}
 }
+
+// HostBackupID is the scheduler entry of the host config backup (Next).
+const HostBackupID = "__host-config"
 
 // Next returns the next fire time of a job, if scheduled.
 func (s *Scheduler) Next(jobID string) *time.Time {

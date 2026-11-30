@@ -376,6 +376,28 @@ func (a *Agent) start(ctx context.Context, t Task) {
 			if err := a.Exec.Restore(tctx, *t.Restore, ev); err != nil {
 				done.Error = err.Error()
 			}
+		case "library":
+			if t.Library == nil {
+				done.Error = "empty library task"
+				break
+			}
+			res, err := a.Exec.Library(tctx, *t.Library, ev)
+			if err != nil {
+				done.Error = err.Error()
+			} else {
+				done.Library = &res
+			}
+		case "host":
+			if t.Host == nil {
+				done.Error = "empty host config task"
+				break
+			}
+			res, err := a.Exec.HostConfig(tctx, *t.Host, ev)
+			if err != nil {
+				done.Error = err.Error()
+			} else {
+				done.Host = &res
+			}
 		case "cleanup":
 			if t.Cleanup == nil || a.Cleaner == nil {
 				done.Error = "this agent can't clean up its node"

@@ -11,6 +11,46 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Added
 
+- **ISO & template library** (Protection → ISO library) keeps install images
+  and container templates in an S3 target (`library/iso/…`,
+  `library/vztmpl/…`), each with a SHA-256 manifest. Pick files on any node
+  with Pylon and upload them; send library files to any node's storage
+  (local or shared), where they're checked against the manifest before
+  they're saved. A file that doesn't match is never kept, and nothing is
+  overwritten unless you tick Replace. The node streams straight to and from
+  S3, through its agent on other nodes.
+  - **One copy for all nodes:** each library file shows which nodes can
+    already use it (a copy on shared storage counts for every node that has
+    that storage). **Share to all nodes** plans the fewest copies, shown
+    before anything is sent: one copy on shared storage (NFS, CIFS…) that
+    the nodes have in common, and a node's own copy only where no shared
+    storage reaches it.
+  - **Remove local duplicates** deletes a node's local ISO or template when
+    the same file (name and size) is on shared storage that node can use.
+    An ISO still attached to a VM is kept.
+- **Host config backup** (Protection → Host config) copies each node's own
+  configuration to S3 every day: `/etc/pve` (guest and cluster config,
+  storage, users, certificates), network, hosts, DNS, fstab, SSH host keys
+  and root's authorized keys, apt sources, kernel and module options, cron,
+  and any extra paths you add, plus Pylon's settings, the installed package
+  list, the Proxmox version, the disk/ZFS/LVM layout and a step-by-step
+  `pylon/RESTORE.md`. Copies are always encrypted (age public key or
+  passphrase), keep the newest N per node, run on every node at once
+  (agents included), and can be downloaded or taken by hand from the page.
+- Backup history shows library transfers and host config copies, with a
+  **Library & hosts** filter.
+- **Download a backup** to your computer from the Restore tab: as stored
+  (the `.age` file) or decrypted on the way with the private key or
+  passphrase. The key is checked before anything is sent and never appears
+  in a URL; each download link works once, for two minutes.
+- **Upload a backup** from your computer (Restore → Upload backup): a vzdump
+  archive with vzdump's own name, e.g. from an old server or an earlier
+  download. It's encrypted on the way like a job of your choice, to a public
+  key, with a passphrase, or not at all (already-encrypted `.age` files are
+  stored as they are), with progress and cancel. It then lists, checks and
+  restores like any other backup. Nothing is left in the bucket if an upload
+  is cancelled or cut short, and an existing backup is never overwritten.
+
 - **Host cleanup** (System → Host cleanup) frees disk space on the node
   Pylon runs on. Nothing in S3 is touched. Each rule is optional:
   - Rotated log files under /var/log (syslog.2.gz, pveproxy/access.log.1…)

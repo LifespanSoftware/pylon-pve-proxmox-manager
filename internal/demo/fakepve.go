@@ -53,6 +53,11 @@ type PVE struct {
 	acc    *access
 	vols   []*localBackup
 	net    map[string]*nodeNet
+
+	// FilesDir, if set, holds the demo's ISO and template storages as real
+	// folders: <FilesDir>/<node>/<storage>/template/{iso,cache} for local
+	// storage and <FilesDir>/shared/<storage>/… for shared storage.
+	FilesDir string
 }
 
 // localBackup is a vzdump archive on a node's backup storage (what Proxmox's
@@ -244,8 +249,12 @@ func (p *PVE) find(node, typ string, vmid int) *guest {
 	return nil
 }
 
-// Handler serves /api2/json/...
-func (p *PVE) Handler() http.Handler {
+// Handler serves /api2/json/... as seen from the first node.
+func (p *PVE) Handler() http.Handler { return p.HandlerAs("pve1") }
+
+// HandlerAs serves the API as seen from node: in a real cluster each node's
+// API is local, which matters for storage paths (/storage/<id>).
+func (p *PVE) HandlerAs(self string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -295,6 +304,10 @@ func (p *PVE) Handler() http.Handler {
 			return
 		}
 
+		if len(parts) == 2 && parts[0] == "storage" && r.Method == http.MethodGet {
+			p.storageConfig(w, self, parts[1])
+			return
+		}
 		if p.storageContent(w, r, path, parts) {
 			return
 		}
@@ -440,6 +453,9 @@ func (p *PVE) guestRoute(w http.ResponseWriter, r *http.Request, g *guest, rest 
 			cfg := map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
 				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB),
 				"bios":  "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1}
+			if g.VMID == 105 { // the lab VM still has its driver ISO attached
+				cfg["ide2"] = "local:iso/virtio-win-0.1.271.iso,media=cdrom,size=3M"
+			}
 			for k, v := range guestNets(g) {
 				cfg[k] = v
 			}
@@ -489,6 +505,12 @@ func (p *PVE) rrd(w http.ResponseWriter, r *http.Request, f func(time.Time) map[
 // Start runs the fake API on a loopback port and returns its base URL.
 func (p *PVE) Start() string {
 	srv := httptest.NewServer(p.Handler())
+	return srv.URL
+}
+
+// StartAs serves the API as seen from node (for a demo agent on that node).
+func (p *PVE) StartAs(node string) string {
+	srv := httptest.NewServer(p.HandlerAs(node))
 	return srv.URL
 }
 
@@ -567,6 +589,8 @@ func (p *PVE) storageContent(w http.ResponseWriter, r *http.Request, path string
 	on := func(v *localBackup) bool { return v.Storage == storage && (shared || v.Node == node) }
 	volid := strings.Join(parts[5:], "/")
 	switch {
+	case r.Method == http.MethodGet && volid == "" && (r.URL.Query().Get("content") == "iso" || r.URL.Query().Get("content") == "vztmpl"):
+		data(w, p.files(node, storage, r.URL.Query().Get("content")))
 	case r.Method == http.MethodGet && volid == "":
 		out := []*localBackup{}
 		for _, v := range p.vols {
@@ -575,6 +599,14 @@ func (p *PVE) storageContent(w http.ResponseWriter, r *http.Request, path string
 			}
 		}
 		data(w, out)
+	case r.Method == http.MethodDelete && (strings.Contains(volid, ":iso/") || strings.Contains(volid, ":vztmpl/")):
+		if p.deleteFile(node, storage, volid) {
+			t := p.addTask(node, "imgdel", "", "root@pam", time.Now(), time.Now())
+			data(w, t.UPID)
+			return true
+		}
+		w.WriteHeader(500)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": "volume does not exist\n"})
 	case r.Method == http.MethodDelete && volid != "":
 		for i, v := range p.vols {
 			if on(v) && v.Volid == volid {

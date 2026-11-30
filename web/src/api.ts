@@ -95,7 +95,7 @@ export interface Job {
 export interface GuestResult { vmid: number; type: string; name: string; node?: string; check?: 'ok' | 'partial' | 'failed'; note?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
 
 export interface Run {
-  id: string; kind: 'backup' | 'restore' | 'verify'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
+  id: string; kind: 'backup' | 'restore' | 'verify' | 'library' | 'host'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
   started: string; finished?: string; status: 'running' | 'ok' | 'warning' | 'error'; guests: GuestResult[] | null; log?: string[]
 }
 
@@ -122,3 +122,18 @@ export interface CleanupCategory { id: 'logs' | 'journal' | 'tasks' | 'backups';
 export interface CleanupReport { time: string; dryRun: boolean; trigger: string; user?: string; node: string; durationSeconds: number; found: number; bytes: number; deleted: number; freed: number; failed: number; categories: CleanupCategory[] }
 export interface CleanupNode { node: string; role: 'hub' | 'agent'; connected: boolean; version?: string; last?: CleanupReport }
 export interface CleanupStatus { settings: CleanupSettings; nodes: CleanupNode[]; nextAuto?: string; node: string; hasApiToken: boolean; available: boolean }
+
+export interface FileManifest { key: string; kind: string; name: string; sha256: string; size: number; node: string; storage?: string; encryption?: string; created: string; durationSeconds: number; pylonVersion: string; files?: number }
+export interface S3File { key: string; kind: 'iso' | 'vztmpl' | 'host'; name: string; node?: string; time: string; size: number; encrypted: boolean; manifest?: FileManifest }
+export interface NodeFile { volid: string; storage: string; kind: 'iso' | 'vztmpl'; name: string; size: number; ctime: number; shared: boolean }
+export interface NodeStorage { storage: string; type: string; shared: boolean; kinds: ('iso' | 'vztmpl')[]; avail: number }
+export interface NodeFiles { node: string; storages: NodeStorage[]; files: NodeFile[] }
+export interface HostBackup {
+  enabled: boolean; targetId: string; schedule: string; keep: number; encryptRecipient?: string; encryptPassphrase?: string; extraPaths?: string[]
+  hasPassphrase?: boolean; next?: string; paths?: string[]; nodes?: string[]; noAgent?: string[]; copies?: S3File[]; copiesError?: string; hasApiToken?: boolean
+}
+export interface Placement { node: string; storage: string; shared: boolean; size: number }
+export interface LibraryWhere { nodes: string[]; where: Record<string, Placement[]> }
+export interface SharePlan { node: string; storage: string; shared: boolean; names: string[]; covers: string[]; runId?: string; error?: string }
+export interface ShareResult { nodes: string[]; plan: SharePlan[]; skipped: { name: string; node?: string; why: string }[] }
+export interface Dupe { volid: string; kind: string; name: string; size: number; shared: string; used?: string; error?: string; done: boolean }

@@ -49,8 +49,9 @@ type Server struct {
 	Updates *updates.Checker
 	Systemd *updates.Systemd
 	// Cleaner removes old logs and local backups on this node (nil: off).
-	Cleaner  *cleanup.Cleaner
-	cleanups cleanupState
+	Cleaner   *cleanup.Cleaner
+	cleanups  cleanupState
+	transfers transferStore
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -105,6 +106,19 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/updates", s.authed(s.getUpdates))
 	m.HandleFunc("POST /api/updates/run", s.need("configure", s.runUpdate))
 	m.HandleFunc("PUT /api/updates/auto", s.need("configure", s.setAutoUpdate))
+	m.HandleFunc("GET /api/library", s.authed(s.listLibrary))
+	m.HandleFunc("GET /api/library/local", s.authed(s.localFiles))
+	m.HandleFunc("GET /api/library/where", s.authed(s.libraryWhere))
+	m.HandleFunc("POST /api/library/share", s.need("restore", s.shareLibrary))
+	m.HandleFunc("POST /api/library/dedupe", s.need("configure", s.dedupeNode))
+	m.HandleFunc("POST /api/library/upload", s.need("backup", s.libraryTransfer("upload")))
+	m.HandleFunc("POST /api/library/download", s.need("restore", s.libraryTransfer("download")))
+	m.HandleFunc("DELETE /api/library", s.need("configure", s.deleteLibraryFile))
+	m.HandleFunc("GET /api/hostconfig", s.authed(s.getHostBackup))
+	m.HandleFunc("PUT /api/hostconfig", s.need("configure", s.putHostBackup))
+	m.HandleFunc("POST /api/hostconfig/run", s.need("backup", s.runHostBackup))
+	m.HandleFunc("GET /api/hostconfig/download", s.need("configure", s.downloadHostCopy))
+	m.HandleFunc("DELETE /api/hostconfig", s.need("configure", s.deleteHostCopy))
 	m.HandleFunc("GET /api/cleanup", s.need("configure", s.getCleanup))
 	m.HandleFunc("PUT /api/cleanup", s.need("configure", s.putCleanup))
 	m.HandleFunc("POST /api/cleanup/preview", s.need("configure", s.cleanupRun(true)))
@@ -130,6 +144,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/targets/{id}/backups", s.authed(s.listBackups))
 	m.HandleFunc("GET /api/targets/{id}/manifest", s.authed(s.getManifest))
 	m.HandleFunc("DELETE /api/targets/{id}/backups", s.need("configure", s.deleteBackup))
+	m.HandleFunc("POST /api/targets/{id}/backups/download", s.need("restore", s.prepareDownload))
+	m.HandleFunc("POST /api/targets/{id}/uploads", s.need("backup", s.prepareUpload))
+	m.HandleFunc("GET /api/transfers/{token}", s.need("restore", s.download))
+	m.HandleFunc("PUT /api/transfers/{token}", s.need("backup", s.upload))
 
 	m.HandleFunc("GET /api/jobs", s.authed(s.listJobs))
 	m.HandleFunc("POST /api/jobs", s.need("configure", s.saveJob))

@@ -1,5 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Box, CheckCircle2, Info, Monitor, X, XCircle } from 'lucide-react'
+import { AlertTriangle, Box, CheckCircle2, Info, Monitor, X, XCircle, Disc3, Package, ServerCog } from 'lucide-react'
 
 // ---------- formatting ----------
 export function bytes(n?: number, digits = 1): string {
@@ -162,7 +162,8 @@ export function RunBadge({ status }: { status: string }) {
 }
 
 export function GuestIcon({ type }: { type: string }) {
-  return <div className={`guest-icon ${type}`}>{type === 'lxc' ? <Box size={16} /> : <Monitor size={16} />}</div>
+  const icon = type === 'lxc' ? <Box size={16} /> : type === 'iso' ? <Disc3 size={16} /> : type === 'vztmpl' ? <Package size={16} /> : type === 'host' ? <ServerCog size={16} /> : <Monitor size={16} />
+  return <div className={`guest-icon ${type}`}>{icon}</div>
 }
 
 export function Tags({ tags }: { tags?: string }) {
