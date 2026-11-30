@@ -9,6 +9,39 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- **Host cleanup** (System → Host cleanup) frees disk space on the node
+  Pylon runs on. Nothing in S3 is touched. Each rule is optional:
+  - Rotated log files under /var/log (syslog.2.gz, pveproxy/access.log.1…)
+    older than N days. Live log files are never touched.
+  - Archived systemd journal files older than N days (what
+    `journalctl --vacuum-time` does).
+  - Proxmox task logs older than N days (off by default).
+  - Local vzdump backups on the node's backup storages older than N days,
+    always keeping the newest few of each guest. They're deleted through the
+    Proxmox API, which removes their .log and .notes too; protected backups
+    and Proxmox Backup Server storages are skipped (off by default).
+
+  **Preview** lists every file and how much space it frees before anything
+  is deleted. Rules can also run every day at 04:20 (scheduled runs delete
+  local backups with the API token from Settings). Each cleanup is in the
+  audit log. Every node with a Pylon agent can be cleaned too: pick the
+  node at the top of the page, and the daily run covers all of them. Shared
+  backup storage (NFS, CIFS…) is only cleaned from the hub's node, since
+  every node sees the same files. An agent must run this version of Pylon
+  to be cleaned.
+- **Network** (Datacenter → Network) shows each node's bridges, Ethernet
+  ports, bonds and VLANs, and under each bridge the VMs and containers
+  connected to it: their network device, VLAN tag, MAC, state and IP
+  addresses. Addresses come live from containers and from the QEMU guest
+  agent, or from the configured static address (marked as such) when the
+  guest is stopped or has no agent. Search finds a guest by name, IP or MAC.
+  With `Sys.Modify` you can add Linux bridges and VLANs, edit an interface's
+  address, gateway, ports, VLAN awareness and comment, and remove ones no
+  guest uses. Like in Proxmox, changes wait until you **Apply
+  configuration** (or **Revert**), and Proxmox checks your permissions.
+
 ## [0.5.0] - 2026-11-30
 
 ### Before you upgrade

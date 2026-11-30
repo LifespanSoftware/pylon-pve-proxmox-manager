@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/demo"
 	"github.com/pylon-ve/pylon/internal/pve"
@@ -83,6 +85,12 @@ func main() {
 	if !*demoMode {
 		srv.Systemd = updates.NewSystemd()
 	}
+	paths := cleanup.DefaultPaths()
+	if *demoMode {
+		paths = demo.SeedHost(filepath.Join(*dataDir, "demo-host"))
+	}
+	srv.Cleaner = &cleanup.Cleaner{Paths: paths, PVE: client, Node: func() string { return cfgStore.Get().PVE.Node }}
+	srv.StartCleanupLoop(context.Background())
 
 	addr := cfg.Listen
 	if *listen != "" {

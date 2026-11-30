@@ -51,6 +51,44 @@ type PVE struct {
 	tasks  []*task
 	boot   time.Time
 	acc    *access
+	vols   []*localBackup
+	net    map[string]*nodeNet
+}
+
+// localBackup is a vzdump archive on a node's backup storage (what Proxmox's
+// own backup jobs write), for the cleanup page.
+type localBackup struct {
+	Node      string `json:"-"`
+	Storage   string `json:"-"`
+	Volid     string `json:"volid"`
+	VMID      int    `json:"vmid"`
+	Size      int64  `json:"size"`
+	Ctime     int64  `json:"ctime"`
+	Format    string `json:"format"`
+	Protected int    `json:"protected,omitempty"`
+	Content   string `json:"content"`
+}
+
+func seedLocalBackups(now time.Time) []*localBackup {
+	var out []*localBackup
+	add := func(node, storage, typ string, vmid int, age time.Duration, size int64, protected bool) {
+		t := now.Add(-age)
+		ext := "vma.zst"
+		if typ == "lxc" {
+			ext = "tar.zst"
+		}
+		name := fmt.Sprintf("vzdump-%s-%d-%s.%s", typ, vmid, t.UTC().Format("2006_01_02-15_04_05"), ext)
+		out = append(out, &localBackup{Node: node, Storage: storage, Volid: storage + ":backup/" + name, VMID: vmid,
+			Size: size, Ctime: t.Unix(), Format: ext, Protected: map[bool]int{true: 1}[protected], Content: "backup"})
+	}
+	day := 24 * time.Hour
+	for i := 0; i < 8; i++ { // weekly Proxmox jobs, the oldest from two months ago
+		add("pve1", "local", "qemu", 101, time.Duration(i*7)*day+3*time.Hour, 3*GiB+int64(i)*90<<20, false)
+		add("pve1", "local", "lxc", 103, time.Duration(i*7)*day+3*time.Hour, 410<<20, false)
+		add("pve1", "nas-nfs", "qemu", 102, time.Duration(i*9)*day+2*time.Hour, 21*GiB, i == 6)
+		add("pve2", "local", "qemu", 200, time.Duration(i*7)*day+3*time.Hour, 5*GiB, false)
+	}
+	return out
 }
 
 const GiB = int64(1) << 30
@@ -61,7 +99,7 @@ func NewPVE() *PVE {
 		return &guest{VMID: id, Type: typ, Node: node, Name: name, Status: status, Tags: tags, MaxCPU: cpu,
 			MaxMem: memG * GiB, MaxDisk: diskG * GiB, started: now.Add(-time.Duration(mrand.IntN(400000)) * time.Second), load: load}
 	}
-	p := &PVE{acc: newAccess(), boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
+	p := &PVE{acc: newAccess(), vols: seedLocalBackups(now), net: seedNetwork(), boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
 		g(100, "qemu", "pve1", "gateway", "running", "network;prod", 2, 2, 16, 0.08),
 		g(101, "qemu", "pve1", "home-assistant", "running", "iot;prod", 2, 4, 32, 0.12),
 		g(102, "qemu", "pve1", "nextcloud", "running", "prod", 4, 8, 200, 0.22),
@@ -257,6 +295,14 @@ func (p *PVE) Handler() http.Handler {
 			return
 		}
 
+		if p.storageContent(w, r, path, parts) {
+			return
+		}
+		if len(parts) >= 3 && parts[0] == "nodes" && parts[2] == "network" {
+			p.network(w, r, parts[1], parts[3:])
+			return
+		}
+
 		switch {
 		case path == "/version":
 			data(w, map[string]any{"version": "9.1.1", "release": "9.1", "repoid": "demo"})
@@ -391,13 +437,24 @@ func (p *PVE) guestRoute(w http.ResponseWriter, r *http.Request, g *guest, rest 
 		data(w, t.UPID)
 	case len(rest) == 1 && rest[0] == "config":
 		if g.Type == "qemu" {
-			data(w, map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
-				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB), "net0": "virtio=BC:24:11:3A:2F:" + fmt.Sprintf("%02X", g.VMID%256) + ",bridge=vmbr0",
-				"bios": "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1})
+			cfg := map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
+				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB),
+				"bios":  "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1}
+			for k, v := range guestNets(g) {
+				cfg[k] = v
+			}
+			data(w, cfg)
 		} else {
-			data(w, map[string]any{"hostname": g.Name, "cores": g.MaxCPU, "memory": g.MaxMem >> 20, "swap": 512, "ostype": "debian",
-				"rootfs": fmt.Sprintf("local-zfs:subvol-%d-disk-0,size=%dG", g.VMID, g.MaxDisk/GiB), "net0": "name=eth0,bridge=vmbr0,ip=dhcp", "unprivileged": 1, "tags": g.Tags, "onboot": 1})
+			cfg := map[string]any{"hostname": g.Name, "cores": g.MaxCPU, "memory": g.MaxMem >> 20, "swap": 512, "ostype": "debian",
+				"rootfs": fmt.Sprintf("local-zfs:subvol-%d-disk-0,size=%dG", g.VMID, g.MaxDisk/GiB), "unprivileged": 1, "tags": g.Tags, "onboot": 1}
+			for k, v := range guestNets(g) {
+				cfg[k] = v
+			}
+			data(w, cfg)
 		}
+	case g.Type == "lxc" && len(rest) == 1 && rest[0] == "interfaces",
+		g.Type == "qemu" && len(rest) == 2 && rest[0] == "agent" && rest[1] == "network-get-interfaces":
+		p.guestIPs(w, g)
 	case len(rest) == 1 && rest[0] == "rrddata":
 		p.rrd(w, r, func(t time.Time) map[string]any {
 			return map[string]any{"cpu": p.cpu(g, t), "mem": p.mem(g, t), "maxmem": g.MaxMem, "netin": 4e5 * wave(t, g.VMID+1, g.load+0.1), "netout": 2e5 * wave(t, g.VMID+2, g.load+0.1), "diskread": 1e6 * wave(t, g.VMID+3, g.load), "diskwrite": 6e5 * wave(t, g.VMID+4, g.load)}
@@ -497,4 +554,46 @@ func FakeVzdump(args []string) int {
 	log("transferred %d MiB", size>>20)
 	log("Finished Backup of VM %d", vmid)
 	return 0
+}
+
+// storageContent serves GET and DELETE /nodes/<node>/storage/<storage>/content[/<volid>].
+// The volume id has a "/" in it, so it's taken from the rest of the path.
+func (p *PVE) storageContent(w http.ResponseWriter, r *http.Request, path string, parts []string) bool {
+	if len(parts) < 5 || parts[0] != "nodes" || parts[2] != "storage" || parts[4] != "content" {
+		return false
+	}
+	node, storage := parts[1], parts[3]
+	shared := storage == "nas-nfs" // shared storage: the same files on every node
+	on := func(v *localBackup) bool { return v.Storage == storage && (shared || v.Node == node) }
+	volid := strings.Join(parts[5:], "/")
+	switch {
+	case r.Method == http.MethodGet && volid == "":
+		out := []*localBackup{}
+		for _, v := range p.vols {
+			if on(v) {
+				out = append(out, v)
+			}
+		}
+		data(w, out)
+	case r.Method == http.MethodDelete && volid != "":
+		for i, v := range p.vols {
+			if on(v) && v.Volid == volid {
+				if v.Protected == 1 {
+					w.WriteHeader(500)
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": "backup is protected\n"})
+					return true
+				}
+				p.vols = append(p.vols[:i], p.vols[i+1:]...)
+				t := p.addTask(node, "imgdel", "", "root@pam", time.Now(), time.Now())
+				data(w, t.UPID)
+				return true
+			}
+		}
+		w.WriteHeader(500)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": "volume does not exist\n"})
+	default:
+		w.WriteHeader(501)
+		data(w, nil)
+	}
+	return true
 }

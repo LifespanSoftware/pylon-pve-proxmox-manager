@@ -112,8 +112,48 @@ type Config struct {
 	Access  Access   `json:"access"`
 	Targets []Target `json:"targets"`
 	Jobs    []Job    `json:"jobs"`
+	// Cleanup removes old logs and old local vzdump backups from the node
+	// Pylon runs on (never anything in S3).
+	Cleanup Cleanup `json:"cleanup"`
 	// SessionSecret signs session cookies.
 	SessionSecret string `json:"sessionSecret"`
+}
+
+// AgeRule deletes files older than Days, when Enabled.
+type AgeRule struct {
+	Enabled bool `json:"enabled"`
+	Days    int  `json:"days"`
+}
+
+// BackupCleanup deletes local vzdump backups older than Days, always keeping
+// the newest KeepPerGuest of each guest on each storage.
+type BackupCleanup struct {
+	Enabled      bool `json:"enabled"`
+	Days         int  `json:"days"`
+	KeepPerGuest int  `json:"keepPerGuest"`
+}
+
+type Cleanup struct {
+	// Auto runs the cleanup once a day with these rules.
+	Auto bool `json:"auto"`
+	// Logs: rotated log files under /var/log (syslog.2.gz, pveproxy/access.log.1…).
+	Logs AgeRule `json:"logs"`
+	// Journal: archived systemd journal files.
+	Journal AgeRule `json:"journal"`
+	// Tasks: Proxmox task logs under /var/log/pve/tasks.
+	Tasks AgeRule `json:"tasks"`
+	// Backups: vzdump archives on this node's backup storages (not PBS).
+	Backups BackupCleanup `json:"backups"`
+}
+
+// DefaultCleanup is what a new install (or one from before cleanup) starts with.
+func DefaultCleanup() Cleanup {
+	return Cleanup{
+		Logs:    AgeRule{Enabled: true, Days: 30},
+		Journal: AgeRule{Enabled: true, Days: 30},
+		Tasks:   AgeRule{Enabled: false, Days: 180},
+		Backups: BackupCleanup{Enabled: false, Days: 30, KeepPerGuest: 2},
+	}
 }
 
 type Store struct {
@@ -134,6 +174,7 @@ func Defaults() Config {
 		},
 		Targets: []Target{},
 		Jobs:    []Job{},
+		Cleanup: DefaultCleanup(),
 	}
 }
 

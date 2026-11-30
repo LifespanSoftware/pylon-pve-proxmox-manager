@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/demo"
 	"github.com/pylon-ve/pylon/internal/pve"
@@ -71,7 +72,10 @@ func (e *env) startAgent(node string) (Config, context.CancelFunc) {
 		Conf: func() config.PVE {
 			return config.PVE{Node: node, VzdumpPath: e.vz, DumpDir: filepath.Join(data, "dump"), DumpStorage: "local"}
 		}}
-	a := &Agent{Cfg: cfg, Exec: ex, Version: "test", FlushEvery: 100 * time.Millisecond}
+	logs := filepath.Join(data, "var-log")
+	cl := &cleanup.Cleaner{Paths: cleanup.Paths{LogDir: logs, JournalDir: filepath.Join(logs, "journal"), TaskDir: filepath.Join(logs, "pve/tasks")},
+		PVE: pve.New(e.pveURL, false), Node: func() string { return node }, SkipShared: true}
+	a := &Agent{Cfg: cfg, Exec: ex, Cleaner: cl, Version: "test", FlushEvery: 100 * time.Millisecond}
 	go func() { _ = a.Run(ctx) }()
 	return cfg, cancel
 }
@@ -241,5 +245,55 @@ func TestHubPersistsAgentsAndPinsCert(t *testing.T) {
 	code, _ = h2.NewCode("x")
 	if _, err := Pair(context.Background(), srv.URL, code, strings.Repeat("ab", 32), "pve4", "v"); err == nil || !strings.Contains(err.Error(), "isn't the one") {
 		t.Fatalf("wrong pin: %v", err)
+	}
+}
+
+func TestCleanupThroughAgent(t *testing.T) {
+	e := newEnv(t)
+	_, stop := e.startAgent("pve2")
+	defer stop()
+
+	// An old rotated log and a live one on pve2.
+	logs := filepath.Join(e.dir, "agent-pve2", "var-log")
+	_ = os.MkdirAll(logs, 0o755)
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	for _, f := range []string{"syslog", "syslog.3.gz"} {
+		p := filepath.Join(logs, f)
+		_ = os.WriteFile(p, []byte("x"), 0o644)
+		_ = os.Chtimes(p, old, old)
+	}
+	rules := config.Cleanup{Logs: config.AgeRule{Enabled: true, Days: 30},
+		Backups: config.BackupCleanup{Enabled: true, Days: 30, KeepPerGuest: 2}}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	prev, err := e.hub.Cleanup(ctx, "pve2", CleanupSpec{Rules: rules, DryRun: true, Trigger: "manual", Auth: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// pve2's demo storage has weekly backups of 200; with keep 2, the three
+	// older than 30 days go.
+	if prev.Node != "pve2" || prev.Found != 4 || prev.Deleted != 0 || !strings.Contains(prev.Categories[3].Note, "nas-nfs") {
+		t.Fatalf("preview on pve2: node %s found %d deleted %d: %+v", prev.Node, prev.Found, prev.Deleted, prev.Categories)
+	}
+	rep, err := e.hub.Cleanup(ctx, "pve2", CleanupSpec{Rules: rules, Trigger: "manual", Auth: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Deleted != 4 || rep.Failed != 0 {
+		t.Fatalf("deleted %d, failed %d: %+v", rep.Deleted, rep.Failed, rep.Categories)
+	}
+	if _, err := os.Stat(filepath.Join(logs, "syslog.3.gz")); err == nil {
+		t.Error("old rotated log on pve2 wasn't deleted")
+	}
+	if _, err := os.Stat(filepath.Join(logs, "syslog")); err != nil {
+		t.Error("live log on pve2 was deleted")
+	}
+
+	// A node without an agent can't be reached.
+	short, c2 := context.WithTimeout(context.Background(), 2*time.Second)
+	defer c2()
+	if _, err := e.hub.Cleanup(short, "pve9", CleanupSpec{Rules: rules}); err == nil {
+		t.Error("cleanup on a node without an agent should fail")
 	}
 }

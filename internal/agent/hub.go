@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 )
 
 // AgentInfo is one paired agent as the hub knows it.
@@ -260,6 +261,27 @@ func (x *remote) Backup(ctx context.Context, spec backup.BackupSpec, ev backup.E
 func (x *remote) Restore(ctx context.Context, spec backup.RestoreSpec, ev backup.Events) error {
 	_, err := x.h.dispatch(ctx, x.node, Task{Kind: "restore", Restore: &spec}, ev)
 	return err
+}
+
+// discard is Events for tasks without a log (cleanups report at the end).
+type discard struct{}
+
+func (discard) Logf(string, ...any) {}
+func (discard) AddBytes(int64)      {}
+
+// Cleanup runs a cleanup (or a preview) on node's agent and returns its report.
+func (h *Hub) Cleanup(ctx context.Context, node string, spec CleanupSpec) (cleanup.Report, error) {
+	d, err := h.dispatch(ctx, node, Task{Kind: "cleanup", Cleanup: &spec}, discard{})
+	if err != nil {
+		if strings.Contains(err.Error(), "doesn't know task kind") {
+			return cleanup.Report{}, fmt.Errorf("the agent on %s runs an older Pylon without cleanup; update Pylon on %s first", node, node)
+		}
+		return cleanup.Report{}, err
+	}
+	if d.Cleanup == nil {
+		return cleanup.Report{}, errors.New("the agent reported no result")
+	}
+	return *d.Cleanup, nil
 }
 
 func (h *Hub) dispatch(ctx context.Context, node string, t Task, ev backup.Events) (Done, error) {
