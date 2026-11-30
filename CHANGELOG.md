@@ -9,6 +9,24 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+### Before you upgrade
+
+- **root@pam can't sign in on a domain name any more** (for example
+  pylon.example.com through a Cloudflare Tunnel or reverse proxy). If that's
+  how you reach Pylon, first sign in by the node's IP address and create an
+  Administrator account under System → Users, or allow root again under
+  Settings → "Sign-in on custom domains".
+- Rights now come from separate Proxmox privileges. Accounts with
+  `Sys.Modify` but without `VM.Backup` or `VM.Allocate` on `/` can no longer
+  run backups or restores from Pylon; Settings → "Your access" shows what
+  each account has.
+- "All guests" jobs now cover every node with Pylon. Once you pair agents on
+  other nodes, their guests are added to those jobs.
+- Sign-ins now survive updates, so this is the last update that signs
+  everyone out.
+
 ### Added
 
 - **Multiple nodes.** One Pylon (the hub) now backs up guests on every node
@@ -244,7 +262,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.0...v0.2.1
