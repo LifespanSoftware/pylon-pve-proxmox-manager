@@ -9,6 +9,25 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+### Before you upgrade
+
+- Host cleanup, the ISO library and host config backup run on other nodes
+  through their Pylon agent, so each agent needs 0.6.0 too. Agents update
+  themselves daily; until then their nodes answer "update Pylon first".
+- Nothing new runs by itself: host cleanup and host config backup are off
+  until you turn them on, and every cleanup starts with a preview.
+- Host config copies hold secrets (`/etc/pve/priv`, SSH host keys), so they
+  always need an encryption key. Keep the private key or passphrase
+  somewhere outside the cluster: without it the copies can't be read.
+- These features were tested against Pylon's simulated cluster, not yet on
+  a real node. Before relying on them, preview one cleanup, send one ISO,
+  take one host copy and unpack it, and download and restore one backup.
+- Network changes (bridges, VLANs) take effect only when you click Apply
+  configuration, as in Proxmox. A wrong change to the interface with the
+  node's address can cut off access to the node.
+
 ### Added
 
 - **ISO & template library** (Protection → ISO library) keeps install images
@@ -371,7 +390,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...v0.3.0
