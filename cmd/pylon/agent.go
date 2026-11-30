@@ -17,7 +17,9 @@ import (
 
 	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 	"github.com/pylon-ve/pylon/internal/config"
+	"github.com/pylon-ve/pylon/internal/demo"
 	"github.com/pylon-ve/pylon/internal/pve"
 )
 
@@ -121,7 +123,8 @@ func runAgent(dataDir string, acfg agent.Config) {
 	ex.CleanupLeftovers()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	a := &agent.Agent{Cfg: acfg, Exec: ex, Version: version, StatusFile: filepath.Join(dataDir, "agent-status.json")}
+	cl := &cleanup.Cleaner{Paths: cleanup.DefaultPaths(), PVE: client, Node: func() string { return pc.Node }, SkipShared: true}
+	a := &agent.Agent{Cfg: acfg, Exec: ex, Cleaner: cl, Version: version, StatusFile: filepath.Join(dataDir, "agent-status.json")}
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("agent stopped: %v", err)
 	}
@@ -163,7 +166,8 @@ func demoAgent(hub *agent.Hub, cs *config.Store, client *pve.Client, dataDir, ad
 	pc.Node, pc.DumpDir = "pve2", filepath.Join(dir, "dump")
 	ex := &backup.LocalExecutor{PVE: client, DataDir: dir, Conf: func() config.PVE { return pc }}
 	log.Printf("demo mode: an agent for pve2 is paired and running")
-	if err := (&agent.Agent{Cfg: acfg, Exec: ex, Version: version}).Run(context.Background()); err != nil {
+	cl := &cleanup.Cleaner{Paths: demo.SeedHost(filepath.Join(dir, "demo-host")), PVE: client, Node: func() string { return "pve2" }, SkipShared: true}
+	if err := (&agent.Agent{Cfg: acfg, Exec: ex, Cleaner: cl, Version: version}).Run(context.Background()); err != nil {
 		log.Printf("demo agent for pve2 stopped: %v", err)
 	}
 }

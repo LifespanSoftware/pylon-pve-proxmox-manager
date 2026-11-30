@@ -120,4 +120,5 @@ export interface CleanupSettings { auto: boolean; logs: AgeRule; journal: AgeRul
 export interface CleanupItem { path: string; storage?: string; vmid?: number; size: number; time: string; error?: string }
 export interface CleanupCategory { id: 'logs' | 'journal' | 'tasks' | 'backups'; label: string; enabled: boolean; rule: string; found: number; bytes: number; deleted: number; freed: number; failed: number; items: CleanupItem[]; more?: number; note?: string; error?: string }
 export interface CleanupReport { time: string; dryRun: boolean; trigger: string; user?: string; node: string; durationSeconds: number; found: number; bytes: number; deleted: number; freed: number; failed: number; categories: CleanupCategory[] }
-export interface CleanupStatus { settings: CleanupSettings; last?: CleanupReport; nextAuto?: string; node: string; hasApiToken: boolean; available: boolean }
+export interface CleanupNode { node: string; role: 'hub' | 'agent'; connected: boolean; version?: string; last?: CleanupReport }
+export interface CleanupStatus { settings: CleanupSettings; nodes: CleanupNode[]; nextAuto?: string; node: string; hasApiToken: boolean; available: boolean }

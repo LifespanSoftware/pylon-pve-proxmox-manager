@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
 )
 
 // Config is an agent's pairing, kept in agent.json (0600) in its data dir.
@@ -155,8 +156,10 @@ func Pair(ctx context.Context, hub, code, fingerprint, node, version string) (Co
 
 // Agent runs tasks from the hub with a local executor.
 type Agent struct {
-	Cfg     Config
-	Exec    backup.Executor
+	Cfg  Config
+	Exec backup.Executor
+	// Cleaner cleans this node up when the hub asks (nil: it can't).
+	Cleaner *cleanup.Cleaner
 	Version string
 	// FlushEvery is how often progress goes to the hub (default 1 s).
 	FlushEvery time.Duration
@@ -372,6 +375,18 @@ func (a *Agent) start(ctx context.Context, t Task) {
 			}
 			if err := a.Exec.Restore(tctx, *t.Restore, ev); err != nil {
 				done.Error = err.Error()
+			}
+		case "cleanup":
+			if t.Cleanup == nil || a.Cleaner == nil {
+				done.Error = "this agent can't clean up its node"
+				break
+			}
+			c := t.Cleanup
+			rep, err := a.Cleaner.Run(tctx, c.Rules, c.Auth, c.DryRun, c.Trigger, c.User)
+			if err != nil {
+				done.Error = err.Error()
+			} else {
+				done.Cleanup = &rep
 			}
 		default:
 			done.Error = "this agent doesn't know task kind " + t.Kind + ": update Pylon on " + a.Cfg.Node

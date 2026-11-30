@@ -56,7 +56,7 @@ func TestFileRules(t *testing.T) {
 		}
 		write(t, filepath.Join(dir, f), age)
 	}
-	c := &cleanup.Cleaner{Paths: p, Node: func() string { return "pve1" }, DataDir: t.TempDir()}
+	c := &cleanup.Cleaner{Paths: p, Node: func() string { return "pve1" }}
 	rules := config.Cleanup{
 		Logs:    config.AgeRule{Enabled: true, Days: 30},
 		Journal: config.AgeRule{Enabled: true, Days: 30},
@@ -75,9 +75,6 @@ func TestFileRules(t *testing.T) {
 			t.Fatalf("preview deleted %s", f)
 		}
 	}
-	if c.Last() != nil {
-		t.Fatal("a preview was recorded as the last run")
-	}
 
 	rep, err := c.Run(context.Background(), rules, pve.Auth{}, false, "manual", "root@pam")
 	if err != nil {
@@ -95,9 +92,6 @@ func TestFileRules(t *testing.T) {
 		if !exists(filepath.Join(dir, f)) {
 			t.Errorf("%s should have been kept", f)
 		}
-	}
-	if last := c.Last(); last == nil || last.Deleted != len(gone) {
-		t.Fatalf("last run not recorded: %+v", last)
 	}
 }
 

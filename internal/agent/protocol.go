@@ -17,7 +17,12 @@
 // by its SHA-256 fingerprint, given in the pairing command the hub shows.
 package agent
 
-import "github.com/pylon-ve/pylon/internal/backup"
+import (
+	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/cleanup"
+	"github.com/pylon-ve/pylon/internal/config"
+	"github.com/pylon-ve/pylon/internal/pve"
+)
 
 // Protocol is bumped when hub and agents can no longer understand each
 // other. The hub refuses agents speaking another version.
@@ -25,9 +30,21 @@ const Protocol = 1
 
 type Task struct {
 	ID      string              `json:"id"`
-	Kind    string              `json:"kind"` // backup | restore
+	Kind    string              `json:"kind"` // backup | restore | cleanup
 	Backup  *backup.BackupSpec  `json:"backup,omitempty"`
 	Restore *backup.RestoreSpec `json:"restore,omitempty"`
+	Cleanup *CleanupSpec        `json:"cleanup,omitempty"`
+}
+
+// CleanupSpec asks an agent to clean up its own node (or preview it).
+// Agents from before cleanup answer that they don't know the task kind.
+type CleanupSpec struct {
+	Rules   config.Cleanup `json:"rules"`
+	DryRun  bool           `json:"dryRun"`
+	Trigger string         `json:"trigger"`
+	User    string         `json:"user,omitempty"`
+	// Auth is used for the Proxmox API calls that delete local backups.
+	Auth pve.Auth `json:"auth"`
 }
 
 type PairRequest struct {
@@ -62,8 +79,9 @@ type EventsRequest struct {
 }
 
 type Done struct {
-	Error  string               `json:"error,omitempty"`
-	Backup *backup.BackupResult `json:"backup,omitempty"`
+	Error   string               `json:"error,omitempty"`
+	Backup  *backup.BackupResult `json:"backup,omitempty"`
+	Cleanup *cleanup.Report      `json:"cleanup,omitempty"`
 }
 
 type EventsResponse struct {

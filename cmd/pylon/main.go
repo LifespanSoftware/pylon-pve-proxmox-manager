@@ -89,7 +89,7 @@ func main() {
 	if *demoMode {
 		paths = demo.SeedHost(filepath.Join(*dataDir, "demo-host"))
 	}
-	srv.Cleaner = &cleanup.Cleaner{Paths: paths, PVE: client, DataDir: *dataDir, Node: func() string { return cfgStore.Get().PVE.Node }}
+	srv.Cleaner = &cleanup.Cleaner{Paths: paths, PVE: client, Node: func() string { return cfgStore.Get().PVE.Node }}
 	srv.StartCleanupLoop(context.Background())
 
 	addr := cfg.Listen

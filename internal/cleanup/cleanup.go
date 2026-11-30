@@ -114,35 +114,17 @@ func (r Report) Summary() string {
 
 // Cleaner runs cleanups on this node. One runs at a time.
 type Cleaner struct {
-	Paths   Paths
-	PVE     *pve.Client
-	DataDir string // keeps the last real run in cleanup-state.json
-	Node    func() string
+	Paths Paths
+	PVE   *pve.Client
+	Node  func() string
+	// SkipShared leaves shared backup storage (NFS, CIFS…) alone. Agents set
+	// it: every node sees the same files there, so only the hub cleans them.
+	SkipShared bool
 
-	mu   sync.Mutex
-	last *Report
+	mu sync.Mutex
 }
 
 var ErrBusy = errors.New("a cleanup is already running")
-
-func (c *Cleaner) stateFile() string { return filepath.Join(c.DataDir, "cleanup-state.json") }
-
-// Last returns the last cleanup that deleted things (not a preview), if any.
-func (c *Cleaner) Last() *Report {
-	if c.last != nil {
-		r := *c.last
-		return &r
-	}
-	b, err := os.ReadFile(c.stateFile())
-	if err != nil {
-		return nil
-	}
-	var r Report
-	if json.Unmarshal(b, &r) != nil {
-		return nil
-	}
-	return &r
-}
 
 // Validate checks a rule set before it's saved or run.
 func Validate(cfg config.Cleanup) error {
@@ -203,18 +185,6 @@ func (c *Cleaner) Run(ctx context.Context, cfg config.Cleanup, auth pve.Auth, dr
 	add(c.backups(ctx, cfg.Backups, auth, start, dryRun))
 
 	rep.Duration = time.Since(start).Seconds()
-	if !dryRun {
-		r := rep
-		c.last = &r
-		if c.DataDir != "" {
-			if b, err := json.Marshal(rep); err == nil {
-				tmp := c.stateFile() + ".tmp"
-				if os.WriteFile(tmp, b, 0o600) == nil {
-					_ = os.Rename(tmp, c.stateFile())
-				}
-			}
-		}
-	}
 	return rep, nil
 }
 
@@ -401,6 +371,7 @@ func (c *Cleaner) backups(ctx context.Context, rule config.BackupCleanup, auth p
 	var storages []struct {
 		Storage string `json:"storage"`
 		Type    string `json:"type"`
+		Shared  int    `json:"shared"`
 	}
 	q := url.Values{"content": {"backup"}, "enabled": {"1"}}
 	if err := c.PVE.Do(ctx, auth, "GET", "/nodes/"+node+"/storage", q, &storages); err != nil {
@@ -409,11 +380,15 @@ func (c *Cleaner) backups(ctx context.Context, rule config.BackupCleanup, auth p
 	}
 	cutoff := now.AddDate(0, 0, -rule.Days)
 	var cands []volume
-	var skipped []string
+	var skipped, shared []string
 	protected := 0
 	for _, st := range storages {
 		if st.Type == "pbs" { // Proxmox Backup Server prunes with its own rules
 			skipped = append(skipped, st.Storage)
+			continue
+		}
+		if st.Shared == 1 && c.SkipShared {
+			shared = append(shared, st.Storage)
 			continue
 		}
 		var vols []volume
@@ -455,6 +430,9 @@ func (c *Cleaner) backups(ctx context.Context, rule config.BackupCleanup, auth p
 	}
 	if len(skipped) > 0 {
 		notes = append(notes, "Proxmox Backup Server storage skipped ("+strings.Join(skipped, ", ")+"); it prunes with its own rules")
+	}
+	if len(shared) > 0 {
+		notes = append(notes, "shared storage ("+strings.Join(shared, ", ")+") is cleaned from the Pylon hub's node")
 	}
 	if len(storages) == 0 {
 		notes = append(notes, "no storage on "+node+" holds backups")
@@ -512,7 +490,7 @@ func human(n int64) string {
 
 // ---- daily automatic cleanup ----
 
-// AutoAt is the local time of day the automatic cleanup runs: after the
+// autoHour:autoMinute is the local time of day the automatic cleanup runs: after the
 // usual nightly backup window, before Pylon's own update check (05:15).
 const autoHour, autoMinute = 4, 20
 
@@ -523,32 +501,4 @@ func NextAuto(now time.Time) time.Time {
 		t = t.AddDate(0, 0, 1)
 	}
 	return t
-}
-
-// Loop runs the cleanup once a day while cfg().Cleanup.Auto is on. Scheduled
-// runs use the API token from Settings, like scheduled backups. done (may be
-// nil) is told about each run, for the audit log.
-func (c *Cleaner) Loop(ctx context.Context, cfg func() config.Config, done func(Report, error)) {
-	next := NextAuto(time.Now())
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-t.C:
-			if now.Before(next) {
-				continue
-			}
-			next = NextAuto(now)
-			conf := cfg()
-			if !conf.Cleanup.Auto {
-				continue
-			}
-			rep, err := c.Run(ctx, conf.Cleanup, pve.Auth{APIToken: conf.PVE.APIToken}, false, "schedule", "")
-			if done != nil {
-				done(rep, err)
-			}
-		}
-	}
 }

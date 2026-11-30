@@ -26,7 +26,11 @@ entry before tagging. The release workflow fails if the tag has no section.
   **Preview** lists every file and how much space it frees before anything
   is deleted. Rules can also run every day at 04:20 (scheduled runs delete
   local backups with the API token from Settings). Each cleanup is in the
-  audit log. Agent nodes aren't cleaned yet.
+  audit log. Every node with a Pylon agent can be cleaned too: pick the
+  node at the top of the page, and the daily run covers all of them. Shared
+  backup storage (NFS, CIFS…) is only cleaned from the hub's node, since
+  every node sees the same files. An agent must run this version of Pylon
+  to be cleaned.
 - **Network** (Datacenter → Network) shows each node's bridges, Ethernet
   ports, bonds and VLANs, and under each bridge the VMs and containers
   connected to it: their network device, VLAN tag, MAC, state and IP

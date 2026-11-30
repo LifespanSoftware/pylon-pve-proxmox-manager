@@ -49,7 +49,8 @@ type Server struct {
 	Updates *updates.Checker
 	Systemd *updates.Systemd
 	// Cleaner removes old logs and local backups on this node (nil: off).
-	Cleaner *cleanup.Cleaner
+	Cleaner  *cleanup.Cleaner
+	cleanups cleanupState
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
