@@ -280,6 +280,74 @@ Run commands before and after a guest's backup (e.g. flush a database). This
 runs as root, so it must be limited to scripts in a root-owned folder on the
 node and never typed into the UI.
 
+## Next: S3 for more than backups, and host care
+
+Proxmox users keep more than guests on a node: install media, templates and
+the node's own config. These features use the S3 targets and agents Pylon
+already has, and look after the nodes themselves.
+
+~~**Host cleanup**~~: done (unreleased). Old rotated logs, archived journal
+files, task logs and old local vzdump backups, previewed first, by hand or
+daily, on every node through its agent.
+
+### ISO and template library in S3 · M
+A **Library** in each S3 target for ISO images and container templates
+(`<prefix>/library/iso/…`, `<prefix>/library/vztmpl/…`, each with a SHA-256
+manifest next to it).
+- **Upload:** pick ISOs and templates from any node's storage; the node (hub
+  or agent) streams them straight to the bucket, like backups.
+- **Send to node:** Pylon gives Proxmox a short-lived presigned URL and the
+  node fetches it with its own `download-url` API, checksum included. Nothing
+  passes through Pylon and no staging space is needed, so a new or rebuilt
+  node gets its install media in a couple of clicks.
+- **With cleanup:** a cleanup rule removes local ISOs and templates that are
+  safely in the Library and unused (no guest has them attached) for N days.
+- VM templates are guests, so S3 backup jobs already cover them; mention that
+  in the Library page.
+
+### Host config backup · S–M
+A daily copy of each node's own configuration to S3: `/etc/pve` (guest and
+cluster config, storage.cfg, users and permissions), `/etc/network/interfaces`,
+`/etc/hosts`, `/etc/resolv.conf`, SSH host keys, `/etc/apt` sources and the
+list of installed packages. Encrypted like backups, with its own retention.
+Guests are backed up but the node isn't, and rebuilding a dead node is the slow
+part of a recovery. Add a "rebuild this node" guide that uses the copy.
+Shares the upload, manifest and listing code with the Library, so build the
+two together.
+
+### Node health · M
+One page (and an Overview summary) with what needs looking after on each
+node, gathered through the PVE API and agents:
+- pending package updates, the Proxmox version, and "reboot needed" after a
+  kernel update;
+- ZFS pool health and the last scrub, Ceph health when present;
+- disk SMART status and wear;
+- certificate expiry (node certificates and ACME);
+- subscription and repository warnings (e.g. enterprise repo without a key).
+Feeds the alerts and notifications planned above.
+
+### IP and MAC conflict warnings · S
+The Network page already reads every guest's network devices and addresses.
+Flag two guests with the same IP or MAC, a guest using a node's address, and
+static addresses inside a DHCP range (set in Settings), with a link to each
+guest.
+
+### Storage-full forecast · S
+From Proxmox's storage usage history, show when each storage fills at its
+current rate ("local-zfs full in about 23 days") on the Storage page and in
+Node health, with a warning threshold.
+
+### Scheduled power actions · S
+Start, shut down or suspend guests on a schedule (e.g. lab VMs off at night,
+on at 08:00 on weekdays), using the same schedule editor and time zone as
+backup jobs. Proxmox has no built-in way to do this. Each action goes in the
+audit log; a backup due at the same time runs first.
+
+### Right-sizing hints · S
+Compare each guest's memory and CPU allocation with its use over the last
+weeks (RRD data) and point out guests given far more than they use, or
+running out. Read-only advice, linked from the guest's details.
+
 ## Later: the wider UI
 
 These move Pylon closer to replacing day-to-day use of the stock UI.
@@ -292,7 +360,10 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
   pickers, disks, network), and editing CPU, memory and disks.
 - **Migration and HA (M):** migrate guests between nodes and show HA state
   (most useful once multi-node lands).
-- **Storage and network views (M):** read-only first, editing later.
+- **Storage and network views (M):** ~~network~~ done (unreleased): bridges,
+  NICs and VLANs with connected guests and their IPs, plus adding and editing
+  bridges and VLANs. Still to do: a storage view with content, and network
+  follow-ups (bonds, SDN zones and VNets, firewall rules).
 - ~~**Roles in Pylon (M)**~~, ~~**Audit log (S)**~~ and ~~**Persistent
   sessions (S)**~~: done (unreleased); all three are part of the admin
   standard above. Follow-ups:
