@@ -9,6 +9,84 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- **Multiple nodes.** One Pylon (the hub) now backs up guests on every node
+  of its cluster through a Pylon agent on each other node. System → Nodes
+  shows each node and its agent, and **Add agent** gives the commands to
+  run on the node: install, `pylon agent pair <hub> <code>` (a one-time code
+  plus the hub's certificate fingerprint, which the agent pins), and a
+  restart. A paired node runs as an agent with no UI; `pylon agent status`
+  and `pylon agent unpair` manage it. Agents connect out to the hub and
+  long-poll over HTTPS, run vzdump and send backups straight to S3, and
+  stream their log and progress back. Pairing, codes and removals are in the
+  audit log.
+- Jobs follow guests: each backup runs on the node the guest is on when the
+  job starts, and nodes back up in parallel. "All guests" now means every
+  node with Pylon; guests on nodes without it are skipped with a note in the
+  run log. The job editor lists guests by node and marks nodes without Pylon.
+- Restores can go to any node with Pylon (a new Node field). Restoring over a
+  guest that lives on another node is refused before anything downloads.
+- The demo has an agent for its second node, pve2.
+
+- Users page (System → Users): add, edit, disable and remove Proxmox
+  accounts, set their passwords, and give each a role: **Administrator**
+  (Proxmox's Administrator role), **Operator** (a `PylonOperator` role Pylon
+  creates: backups, restores, power actions, audit log) or **Read-only**
+  (`PVEAuditor`). Accounts are made in the `pve` realm. Every change is made
+  with your own Proxmox login and recorded in the audit log, and disabling,
+  removing, re-roling or resetting someone's password signs them out of Pylon.
+  You can't change your own role, disable or remove yourself, or change
+  root@pam's role here. Needs Permissions.Modify and User.Modify on `/`.
+- root@pam can't sign in when Pylon is opened by a domain name, such as
+  through a Cloudflare Tunnel or reverse proxy. It still works on localhost,
+  IP addresses and the node's own names (hostname and its `/etc/hosts`
+  names). Pylon checks `X-Forwarded-Host` before `Host`, and any request with
+  Cloudflare's `Cf-Connecting-IP` header counts as a custom domain. The check
+  happens before Proxmox is asked, so root's password can't be tried from the
+  domain, and an open root session ends if the address stops counting as
+  local. Settings → "Sign-in on custom domains" adds extra local names or
+  allows root everywhere; it won't save a change that would sign out the root
+  session making it. The sign-in page says when root is refused.
+
+- Separate rights instead of "Sys.Modify means everything". Each comes from
+  a Proxmox privilege on `/`: **VM.Backup** runs jobs and one-off backups and
+  cancels runs, **VM.Allocate** restores, **Sys.Modify** changes targets,
+  jobs and settings and deletes backups or history, and **Sys.Audit** (or
+  Sys.Modify) reads the audit log. Buttons you can't use are hidden, and the
+  sidebar shows your role (Administrator, Operator, Configurator or
+  Read-only). Settings has a "Your access" card listing each right and the
+  privilege behind it. Rights are re-read from Proxmox every hour while you're
+  signed in.
+- Audit log (System → Audit log): sign-ins (including failed ones),
+  sign-outs, changes to targets, jobs and settings with what changed, backups
+  and restores started by hand, cancelled runs, and deleted backups and
+  history entries, each with the user and their IP address. Filter by area,
+  failed actions or text, and export to CSV. Secret keys, token secrets and
+  passphrases are recorded only as "changed". The last 5,000 entries are kept
+  in `audit.jsonl` in the data directory.
+- The demo has two more users to try the rights: `operator@pve` (backups and
+  restores) and `viewer@pve` (read-only), both with password `demo`.
+
+### Changed
+
+- Retention now counts a guest's backups in every node's folder of the
+  bucket, so a guest that migrated keeps one history.
+- A guest's S3 backups (in its detail panel) include those made on other
+  nodes.
+- Sign-ins survive Pylon restarts and updates. Sessions are saved in
+  `sessions.json` (root-only), keyed by a hash of the cookie, so the file
+  never holds a usable cookie. A session still ends after 8 hours idle or 24
+  hours in total, and the 24-hour limit now really applies: renewing the
+  Proxmox ticket used to reset it.
+
+### Fixed
+
+- Cancelling a backup could take until vzdump finished: only vzdump itself
+  was stopped, and a child process (tar, vma, a compressor) kept the stream
+  open. Cancel now signals vzdump's whole process group and stops the upload
+  straight away.
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

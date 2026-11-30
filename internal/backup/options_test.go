@@ -57,7 +57,7 @@ func TestVzdumpTmpIsReachableByMappedUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.Chmod(data, 0o700)
-	r := &Runner{DataDir: data}
+	r := &LocalExecutor{DataDir: data}
 	dir, err := r.vzdumpTmp()
 	if err != nil {
 		t.Fatal(err)

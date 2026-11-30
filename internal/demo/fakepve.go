@@ -47,6 +47,7 @@ type PVE struct {
 	guests []*guest
 	tasks  []*task
 	boot   time.Time
+	acc    *access
 }
 
 const GiB = int64(1) << 30
@@ -57,7 +58,7 @@ func NewPVE() *PVE {
 		return &guest{VMID: id, Type: typ, Node: node, Name: name, Status: status, Tags: tags, MaxCPU: cpu,
 			MaxMem: memG * GiB, MaxDisk: diskG * GiB, started: now.Add(-time.Duration(mrand.IntN(400000)) * time.Second), load: load}
 	}
-	p := &PVE{boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
+	p := &PVE{acc: newAccess(), boot: now.Add(-23 * 24 * time.Hour), guests: []*guest{
 		g(100, "qemu", "pve1", "gateway", "running", "network;prod", 2, 2, 16, 0.08),
 		g(101, "qemu", "pve1", "home-assistant", "running", "iot;prod", 2, 4, 32, 0.12),
 		g(102, "qemu", "pve1", "nextcloud", "running", "prod", 4, 8, 200, 0.22),
@@ -213,7 +214,7 @@ func (p *PVE) Handler() http.Handler {
 
 		if path == "/access/ticket" && r.Method == http.MethodPost {
 			u, pw := r.PostForm.Get("username"), r.PostForm.Get("password")
-			if (u == "root@pam" && pw == "demo") || strings.HasPrefix(pw, "PVE:") {
+			if p.acc.login(u, pw) {
 				data(w, map[string]any{"ticket": "PVE:" + u + ":DEMO", "CSRFPreventionToken": "demo", "username": u})
 				return
 			}
@@ -243,9 +244,17 @@ func (p *PVE) Handler() http.Handler {
 			return
 		}
 
+		caller := ""
+		if c, err := r.Cookie("PVEAuthCookie"); err == nil && !strings.HasPrefix(authz, "PVEAPIToken=") {
+			if f := strings.Split(c.Value, ":"); len(f) == 3 {
+				caller = f[1]
+			}
+		}
+		if strings.HasPrefix(path, "/access/") && p.acc.route(w, r, path, caller) {
+			return
+		}
+
 		switch {
-		case path == "/access/permissions":
-			data(w, map[string]any{"/": map[string]int{"Sys.Audit": 1, "Sys.Modify": 1, "VM.Audit": 1, "VM.Backup": 1, "VM.Allocate": 1, "VM.PowerMgmt": 1, "Datastore.Audit": 1, "Datastore.AllocateSpace": 1}})
 		case path == "/version":
 			data(w, map[string]any{"version": "9.1.1", "release": "9.1", "repoid": "demo"})
 		case path == "/cluster/status":

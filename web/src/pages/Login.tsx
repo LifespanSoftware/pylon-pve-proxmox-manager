@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react'
+import { FormEvent, useEffect, useState } from 'react'
 import { CloudUpload, KeyRound, Lock, ShieldCheck, Zap } from 'lucide-react'
 import { api, ApiError } from '../api'
 import { Callout, Field, Spinner } from '../ui'
@@ -7,6 +7,18 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [username, setUsername] = useState('root')
   const [password, setPassword] = useState('')
   const [realm, setRealm] = useState('pam')
+  const [rootBlocked, setRootBlocked] = useState(false)
+  const [host, setHost] = useState('')
+  useEffect(() => {
+    api<{ rootBlocked: boolean; host: string }>('/api/login-info').then((i) => {
+      if (!i.rootBlocked) return
+      setRootBlocked(true)
+      setHost(i.host)
+      setUsername((u) => (u === 'root' ? '' : u))
+      setRealm('pve')
+    }).catch(() => {})
+  }, [])
+  const typedRoot = rootBlocked && (username === 'root' ? realm === 'pam' : username.toLowerCase() === 'root@pam')
   const [otp, setOtp] = useState('')
   const [needOtp, setNeedOtp] = useState(false)
   const [err, setErr] = useState('')
@@ -52,7 +64,8 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             <p className="muted" style={{ margin: '6px 0 0' }}>Use your Proxmox VE credentials.</p>
           </div>
           {err && <Callout tone="err">{err}</Callout>}
-          <Field label="Username">
+          {rootBlocked && !err && <Callout tone="info">Sign in with your own account. <b>root@pam</b> can't sign in on {host || location.hostname}; it works on the node's IP address.</Callout>}
+          <Field label="Username" hint={typedRoot ? <span style={{ color: 'var(--err)' }}>root@pam can't sign in on this address</span> : undefined}>
             <input className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus />
           </Field>
           <Field label="Password">
@@ -72,7 +85,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
               </div>
             </Field>
           )}
-          <button className="btn primary" style={{ height: 40 }} disabled={busy || !password}>{busy && <Spinner />}Sign in</button>
+          <button className="btn primary" style={{ height: 40 }} disabled={busy || !password || typedRoot}>{busy && <Spinner />}Sign in</button>
         </form>
       </div>
     </div>

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/demo"
@@ -28,6 +29,9 @@ func main() {
 		fmt.Println("pylon", version)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "agent" {
+		os.Exit(agentCommand(os.Args[2:]))
+	}
 
 	dataDir := flag.String("data", "/var/lib/pylon", "data directory (config, run history)")
 	listen := flag.String("listen", "", "listen address (default from config, :8443)")
@@ -37,6 +41,14 @@ func main() {
 	demoMode := flag.Bool("demo", false, "run against a simulated cluster and in-memory S3 (login root / demo)")
 	flag.Parse()
 	backup.Version = version
+
+	// A paired node runs as an agent: no UI, it takes work from its hub.
+	if !*demoMode {
+		if acfg, err := agent.LoadConfig(*dataDir); err == nil {
+			runAgent(*dataDir, acfg)
+			return
+		}
+	}
 
 	if *demoMode {
 		if *dataDir == "/var/lib/pylon" {
@@ -60,9 +72,12 @@ func main() {
 	cfg := cfgStore.Get()
 	client := pve.New(cfg.PVE.URL, cfg.PVE.InsecureTLS)
 	runner := backup.NewRunner(cfgStore, client, *dataDir)
+	hub := agent.NewHub(*dataDir)
+	runner.Remote = hub.Executor
 	sched := backup.NewScheduler(runner)
 	srv := server.New(cfgStore, client, runner, sched)
 	srv.Demo = srvDemo
+	srv.Hub = hub
 
 	addr := cfg.Listen
 	if *listen != "" {
@@ -74,6 +89,7 @@ func main() {
 		log.Printf("Pylon %s on http://%s (PVE %s, node %s)", version, addr, cfg.PVE.URL, cfg.PVE.Node)
 		if *demoMode {
 			log.Printf("demo mode: log in as root / demo")
+			go demoAgent(hub, cfgStore, client, *dataDir, addr)
 		}
 		log.Fatal(hs.ListenAndServe())
 	}
@@ -81,6 +97,11 @@ func main() {
 		*cert, *key = "/etc/pve/local/pve-ssl.pem", "/etc/pve/local/pve-ssl.key"
 	}
 	hs.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	if fp, err := certFingerprint(*cert); err == nil {
+		srv.Fingerprint = fp
+	} else {
+		log.Printf("can't read the certificate's fingerprint for agent pairing: %v", err)
+	}
 	log.Printf("Pylon %s on https://%s (PVE %s, node %s)", version, addr, cfg.PVE.URL, cfg.PVE.Node)
 	log.Fatal(hs.ListenAndServeTLS(*cert, *key))
 }

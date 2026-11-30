@@ -3,6 +3,7 @@ import { ArchiveRestore, CalendarClock, CheckCircle2, CloudUpload, Copy, Databas
 import { api, Backup, Job, Manifest, OptionSpec, Run, Target, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
+import { useBackupNodes } from './Nodes'
 import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, GuestIcon, Modal, RunBadge, Segmented, Spinner, StatusBadge, until, useToast, usePoll } from '../ui'
 
 export default function Backups({ tab, go }: { tab: string; go: (to: string) => void }) {
@@ -63,7 +64,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
   if (targets.data && targets.data.length === 0) {
     return (
       <Card>
-        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.admin && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
+        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.rights.configure && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
           Backups go to any S3-compatible object store: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or your own MinIO.
         </Empty>
       </Card>
@@ -75,7 +76,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
       <div className="row">
         <span className="muted">{jobs.data?.length ?? 0} jobs</span>
         <div className="spacer" />
-        {me.admin && <button className="btn primary" onClick={() => setEdit({ ...emptyJob(), targetId: targets.data?.[0]?.id || '' })}><Plus size={15} />New backup job</button>}
+        {me.rights.configure && <button className="btn primary" onClick={() => setEdit({ ...emptyJob(), targetId: targets.data?.[0]?.id || '' })}><Plus size={15} />New backup job</button>}
       </div>
       {!jobs.data ? <Spinner /> : jobs.data.length === 0 ? (
         <Card><Empty icon={<CalendarClock size={20} />} title="No backup jobs yet">Create a job to back up guests to S3 on a schedule.</Empty></Card>
@@ -109,13 +110,15 @@ function JobsTab({ go }: { go: (to: string) => void }) {
                     <div className="spacer" />
                     <span>{j.enabled && j.next ? `Next ${until(j.next)}` : ''}</span>
                   </div>
-                  {me.admin && (
+                  {(me.rights.backup || me.rights.configure || lr) && (
                     <div className="row">
-                      <button className="btn sm primary" onClick={() => run(j)} disabled={running}>{running ? <Spinner /> : <Play size={13} />}Run now</button>
+                      {me.rights.backup && <button className="btn sm primary" onClick={() => run(j)} disabled={running}>{running ? <Spinner /> : <Play size={13} />}Run now</button>}
                       {lr && <button className="btn sm" onClick={() => setLog(lr.id)}><FileText size={13} />Log</button>}
                       <div className="spacer" />
-                      <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(j)}><Pencil size={14} /></button>
-                      <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(j)}><Trash2 size={14} /></button>
+                      {me.rights.configure && <>
+                        <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(j)}><Pencil size={14} /></button>
+                        <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(j)}><Trash2 size={14} /></button>
+                      </>}
                     </div>
                   )}
                 </div>
@@ -139,9 +142,10 @@ function retentionText(r: Job['retention']) {
 
 function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Target[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
-  const me = useMe()
   const { resources } = useResources()
-  const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && r.node === me.node && !r.template).sort((a, b) => (a.vmid || 0) - (b.vmid || 0))
+  const { canRun, loaded } = useBackupNodes()
+  const guests = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).sort((a, b) => (a.node || '').localeCompare(b.node || '') || (a.vmid || 0) - (b.vmid || 0))
+  const byNode = guests.reduce<Record<string, typeof guests>>((m, g) => { (m[g.node] ||= []).push(g); return m }, {})
   const [j, setJ] = useState<Job>(job)
   const [enc, setEnc] = useState<'none' | 'key' | 'pass'>(job.encryptRecipient ? 'key' : job.hasPassphrase ? 'pass' : 'none')
   const [keypair, setKeypair] = useState<{ publicKey: string; privateKey: string } | null>(null)
@@ -186,19 +190,29 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
           <Segmented value={j.mode} onChange={(v) => set({ mode: v })} options={[{ value: 'snapshot', label: 'Snapshot' }, { value: 'suspend', label: 'Suspend' }, { value: 'stop', label: 'Stop' }]} />
         </Field>
 
-        <Field full label={`Guests on ${me.node}`} hint="Backups run on the node Pylon is installed on. Install Pylon on each node to cover the whole cluster.">
+        <Field full label="Guests" hint={<>Each guest is backed up on the node it's on when the job runs, so jobs follow migrations. Nodes need Pylon: this one, or an agent (<a href="#/nodes">Nodes</a>).</>}>
           <div className="row wrap" style={{ marginBottom: 6 }}>
-            <label className="check"><input type="checkbox" checked={j.all} onChange={(e) => set({ all: e.target.checked })} />All guests on this node (new guests are picked up automatically)</label>
+            <label className="check"><input type="checkbox" checked={j.all} onChange={(e) => set({ all: e.target.checked })} />All guests on nodes with Pylon (new guests are picked up automatically)</label>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, opacity: j.all ? 0.5 : 1 }}>
-            {guests.map((g) => {
-              const on = j.all ? !(j.exclude || []).includes(g.vmid!) : j.vmids.includes(g.vmid!)
+          <div className="stack" style={{ gap: 10, opacity: j.all ? 0.6 : 1 }}>
+            {Object.entries(byNode).map(([node, list]) => {
+              const ok = !loaded || canRun(node)
               return (
-                <label key={g.id} className="check card" style={{ padding: '7px 10px', borderColor: on ? 'var(--accent)' : undefined }}>
-                  <input type="checkbox" checked={on} onChange={() => j.all ? set({ exclude: on ? [...(j.exclude || []), g.vmid!] : (j.exclude || []).filter((x) => x !== g.vmid) }) : toggle(g.vmid!)} />
-                  <GuestIcon type={g.type} />
-                  <span className="ellipsis"><b>{g.vmid}</b> {g.name}</span>
-                </label>
+                <div key={node}>
+                  <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>{node}{!ok && <span className="badge warn" style={{ marginLeft: 6 }}>no Pylon: {j.all ? 'skipped' : "can't back up"}</span>}</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 6, opacity: ok ? 1 : 0.55 }}>
+                    {list.map((g) => {
+                      const on = j.all ? ok && !(j.exclude || []).includes(g.vmid!) : j.vmids.includes(g.vmid!)
+                      return (
+                        <label key={g.id} className="check card" style={{ padding: '7px 10px', borderColor: on ? 'var(--accent)' : undefined }}>
+                          <input type="checkbox" checked={on} disabled={j.all && !ok} onChange={() => j.all ? set({ exclude: on ? [...(j.exclude || []), g.vmid!] : (j.exclude || []).filter((x) => x !== g.vmid) }) : toggle(g.vmid!)} />
+                          <GuestIcon type={g.type} />
+                          <span className="ellipsis"><b>{g.vmid}</b> {g.name}</span>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </div>
               )
             })}
           </div>
@@ -289,7 +303,7 @@ function TargetsTab() {
       <div className="row">
         <span className="muted">{targets.data?.length ?? 0} targets</span>
         <div className="spacer" />
-        {me.admin && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
+        {me.rights.configure && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
       </div>
       {!targets.data ? <Spinner /> : targets.data.length === 0 ? (
         <Card><Empty icon={<Database size={20} />} title="No S3 targets">Add an S3-compatible bucket to send backups to.</Empty></Card>
@@ -306,7 +320,7 @@ function TargetsTab() {
                   <td className="mono muted">{t.accessKey.slice(0, 6)}…</td>
                   <td className="actions">
                     <button className="btn sm" onClick={() => test(t)} disabled={testing === t.id}>{testing === t.id ? <Spinner /> : <CheckCircle2 size={13} />}Test</button>
-                    {me.admin && <>
+                    {me.rights.configure && <>
                       <button className="btn sm ghost icon" title="Edit" onClick={() => setEdit(t)}><Pencil size={14} /></button>
                       <button className="btn sm ghost icon danger" title="Remove" onClick={() => setDel(t)}><Trash2 size={14} /></button>
                     </>}
@@ -458,10 +472,8 @@ function SnapshotsTab() {
                     <td>{b.encrypted ? <span className="badge accent"><Lock size={11} />age</span> : <span className="badge">plain</span>}</td>
                     <td className="actions">
                       <button className="btn sm ghost icon" title="Details" onClick={() => setInfo(b)}><FileText size={14} /></button>
-                      {me.admin && <>
-                        <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>
-                        <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>
-                      </>}
+                      {me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}
+                      {me.rights.configure && <button className="btn sm ghost icon danger" title="Delete" onClick={() => setDel(b)}><Trash2 size={14} /></button>}
                     </td>
                   </tr>
                 ))}
@@ -513,7 +525,10 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
     while (used.has(n)) n++
     return n
   }, [resources, backup.vmid])
-  const storages = resources.filter((r) => r.type === 'storage' && r.node === me.node && (r.content || '').match(/images|rootdir/))
+  const { nodes: pylonNodes, canRun } = useBackupNodes()
+  const current = resources.find((r) => r.vmid === backup.vmid && (r.type === 'qemu' || r.type === 'lxc'))
+  const [node, setNode] = useState(current?.node || me.node)
+  const storages = resources.filter((r) => r.type === 'storage' && r.node === node && (r.content || '').match(/images|rootdir/))
   const [mode, setMode] = useState<'new' | 'overwrite'>(exists ? 'new' : 'overwrite')
   const [vmid, setVmid] = useState(exists ? nextFree : backup.vmid)
   const [storage, setStorage] = useState('')
@@ -531,7 +546,7 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
     try {
       const r = await api<{ runId: string }>('/api/restore', {
         body: {
-          targetId, key: backup.key, vmid: mode === 'overwrite' ? backup.vmid : vmid, storage, start, force: mode === 'overwrite' && exists,
+          targetId, key: backup.key, node: mode === 'overwrite' && current ? current.node : node, vmid: mode === 'overwrite' ? backup.vmid : vmid, storage, start, force: mode === 'overwrite' && exists,
           unique: mode === 'new' && unique, identity: secretKind === 'key' ? secret : '', passphrase: secretKind === 'pass' ? secret : '',
         },
       })
@@ -552,6 +567,12 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
           <Segmented value={mode} onChange={setMode} options={[{ value: 'new', label: 'New guest' }, { value: 'overwrite', label: exists ? `Overwrite ${backup.vmid}` : `Original ID ${backup.vmid}` }]} />
         </Field>
         {mode === 'new' && <Field label="New VMID"><input className="input" type="number" value={vmid} onChange={(e) => setVmid(parseInt(e.target.value) || 0)} /></Field>}
+        <Field label="Node" hint={mode === 'overwrite' && current ? `Guest ${backup.vmid} is on ${current.node}` : 'Where the guest is created'}>
+          <select className="select input" value={mode === 'overwrite' && current ? current.node : node} disabled={mode === 'overwrite' && !!current} onChange={(e) => { setNode(e.target.value); setStorage('') }}>
+            {pylonNodes.filter((n) => n.role !== 'none' || n.node === node).map((n) => <option key={n.node} value={n.node} disabled={!canRun(n.node)}>{n.node}{n.role === 'hub' ? ' (this Pylon)' : n.role === 'agent' ? (n.connected ? ' (agent)' : ' (agent offline)') : ' (no Pylon)'}</option>)}
+            {!pylonNodes.length && <option value={node}>{node}</option>}
+          </select>
+        </Field>
         <Field label="Target storage" hint="Where the disks go">
           <select className="select input" value={storage} onChange={(e) => setStorage(e.target.value)}>
             <option value="">Same as in backup</option>
@@ -572,7 +593,7 @@ export function RestoreModal({ backup, targetId, onClose }: { backup: Backup; ta
         </div>
       </div>
       {mode === 'overwrite' && exists && <Callout tone="warn">Guest {backup.vmid} exists and will be <b>replaced</b>, disks included. Stop it first.</Callout>}
-      <div className="small muted">The archive downloads to {me.node}'s dump directory, PVE restores it, then the staged copy is deleted.</div>
+      <div className="small muted">The archive downloads to a backup storage on {mode === 'overwrite' && current ? current.node : node}, Proxmox restores it there, then the staged copy is deleted.</div>
     </Modal>
   )
 }
@@ -595,14 +616,14 @@ function HistoryTab() {
     <div className="stack">
       <div className="row wrap">
         <Segmented value={kind} onChange={setKind} options={[{ value: 'all', label: 'All' }, { value: 'backup', label: 'Backups' }, { value: 'restore', label: 'Restores' }, { value: 'failed', label: `Failed${failed ? ` (${failed})` : ''}` }]} />
-        {me.admin && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
+        {me.rights.configure && failed > 0 && <button className="btn sm danger" onClick={() => setConfirmFailed(true)}><Trash2 size={13} />Delete failed ({failed})</button>}
         <div className="spacer" />
         <RunTimeline runs={runs.data || []} />
       </div>
       <Card flush>
         {!runs.data ? <div className="card-body"><Spinner /></div> : list.length === 0 ? <Empty icon={<ListChecks size={20} />} title="Nothing has run yet" /> : (
           <table className="table">
-            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th>{me.admin && <th />}</tr></thead>
+            <thead><tr><th>Job</th><th>Status</th><th>Guests</th><th>Transferred</th><th>Started</th><th>Duration</th><th>Trigger</th>{me.rights.configure && <th />}</tr></thead>
             <tbody>
               {list.map((r) => {
                 const g = r.guests || []
@@ -616,7 +637,7 @@ function HistoryTab() {
                     <td className="muted nowrap">{dateTime(r.started)}</td>
                     <td className="muted">{duration((end - Date.parse(r.started)) / 1000)}</td>
                     <td className="muted small">{r.trigger}{r.user ? ` · ${r.user}` : ''}</td>
-                    {me.admin && (
+                    {me.rights.configure && (
                       <td className="actions" onClick={(e) => e.stopPropagation()}>
                         {r.status !== 'running' && <button className="btn sm ghost icon danger" title="Delete from history" aria-label="Delete from history" onClick={() => setDel(r)}><Trash2 size={14} /></button>}
                       </td>
@@ -664,8 +685,8 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
   return (
     <Modal wide title={r ? r.jobName : 'Run'} onClose={onClose} footer={
       <>
-        {r?.status === 'running' && me.admin && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
-        {r && r.status !== 'running' && me.admin && (
+        {r?.status === 'running' && me.rights.backup && <button className="btn danger" onClick={() => api(`/api/runs/${id}/cancel`, { method: 'POST' })}><Square size={13} />Cancel run</button>}
+        {r && r.status !== 'running' && me.rights.configure && (
           <button className="btn danger" style={{ marginRight: 'auto' }} onClick={async () => {
             try { await api(`/api/runs/${id}`, { method: 'DELETE' }); toast('ok', 'Run deleted'); onDeleted?.(); onClose() } catch (e: any) { toast('err', e.message) }
           }}><Trash2 size={13} />Delete from history</button>
@@ -682,7 +703,7 @@ export function RunModal({ id, onClose, onDeleted }: { id: string; onClose: () =
                 {(r.guests || []).map((g) => (
                   <Fragment key={g.vmid}>
                     <tr>
-                      <td><div className="guest-name"><GuestIcon type={g.type} />{g.vmid} {g.name}</div></td>
+                      <td><div className="guest-name"><GuestIcon type={g.type} /><div>{g.vmid} {g.name}{g.node && <div className="small muted" style={{ fontWeight: 400 }}>on {g.node}</div>}</div></div></td>
                       <td>{g.status === 'running' ? <span className="badge info"><span className="dot pulse" style={{ background: 'var(--info)' }} />uploading</span> : <StatusBadge status={g.status} />}</td>
                       <td className="muted">{bytes(g.bytes)}</td>
                       <td className="muted">{g.durationSeconds ? duration(g.durationSeconds) : ''}</td>

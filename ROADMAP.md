@@ -62,9 +62,10 @@ clear message.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-Users and their rights come from Proxmox, so the standard's user items (users
-page, block, password reset, invites) don't apply. Pylon has no AI, so the
-Knowledge Bank item is feedback and facts only.
+Users and their rights come from Proxmox. Pylon's Users page (unreleased)
+creates, disables and removes Proxmox accounts and resets their passwords, so
+it covers the standard's users page, block and password reset; invites don't
+apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
 ### Core
 
@@ -76,10 +77,10 @@ Knowledge Bank item is feedback and facts only.
   encrypted (AES-256-GCM) instead of in the plain 0600 config file, and never
   show them again once saved. Copy Knowledge Bank (`src/settings.ts`) or
   LoopyKin (`server/utils/secret-box.ts`).
-- **Audit log:** already planned under "Later: the wider UI"; it is a core
-  item of the standard, so it should move up. It should also record Claude's
-  changes and failed logins, be searchable and exportable, and prune itself.
-  Copy LoopyKin (field-by-field changes) and Knowledge Bank (CSV export).
+- ~~**Audit log**~~: done (unreleased): records failed logins and
+  field-by-field changes, is searchable and exportable to CSV, and keeps the
+  last 5,000 entries. Still to do: record Claude's changes once the Claude
+  connector below exists.
 - **`/health` endpoint (S):** no login needed; returns `ok` and the version,
   and checks the data directory and the PVE API. Copy DueBright
   (`server/routes/api/health.get.ts`).
@@ -123,8 +124,8 @@ Knowledge Bank item is feedback and facts only.
 ### Standard
 
 - **Sessions (S):** a list of signed-in devices and "sign out other devices".
-  Builds on "Persistent sessions", already planned under "Later: the wider
-  UI". Copy DueBright (`src/pages/AdminSecurity.tsx`).
+  Builds on "Persistent sessions", done (unreleased). Copy DueBright
+  (`src/pages/AdminSecurity.tsx`).
 - **Alerts:** a bell in Pylon plus email or push for new errors, failed
   backups and full disks. Covered by "Notifications", already planned under
   "Now"; add the in-app bell. Copy Knowledge Bank (`src/notify.ts`).
@@ -132,9 +133,8 @@ Knowledge Bank item is feedback and facts only.
   email; Notifications' direct email uses it. Copy CMS
   (`src/pages/AdminMailSettings.tsx`).
 
-Separate roles are already planned ("Roles in Pylon" under "Later: the wider
-UI"); the standard asks for at least admin and user, which Pylon maps from PVE
-privileges today.
+Separate roles are done (unreleased): Administrator, Operator and Read-only,
+mapped from Proxmox privileges ("Roles in Pylon" under "Later: the wider UI").
 
 ## Next: multiple nodes and clusters
 
@@ -202,16 +202,31 @@ its own UI, jobs and history.
   already self-update via `pylon-update`).
 
 ### Steps
-1. **Refactor (M):** split the runner into "plan" (hub) and "execute"
-   (agent) behind an interface, with the in-process agent as the default. No
-   behaviour change.
-2. **Agent role and pairing (L):** mTLS, outbound connection, job dispatch,
-   progress and log streaming.
-3. **Guest placement (S):** resolve the node at run time, so jobs follow
-   migrations.
+1. ~~**Refactor (M)**~~: done (unreleased). `backup.Executor` runs work on a
+   node; the runner plans and records it.
+2. ~~**Agent role and pairing (L)**~~: done (unreleased), with one change from
+   the design above: agents long-poll over HTTPS with a per-agent secret and
+   a pinned hub certificate instead of mutual TLS, so they work through
+   reverse proxies and tunnels that end TLS.
+3. ~~**Guest placement (S)**~~: done (unreleased). Nodes back up in parallel.
 4. **Multiple datacenters (M):** config, datacenter switcher, keyed IDs,
    bucket layout with migration of old keys.
 5. **Hub-down behaviour (M):** cached jobs on agents, then report-back.
+
+### Multi-node follow-ups
+- **Per-agent S3 keys (M):** today each agent receives the job's full S3
+  keys with every task. Give each agent keys scoped to its own prefix where
+  the provider supports it (AWS IAM, R2 tokens, MinIO policies), so a
+  compromised node can't read or delete another node's backups.
+- **Update agents from the hub (S):** the Nodes page shows when an agent runs
+  a different Pylon version. Add an "Update" button that tells the agent to
+  run `pylon-update`, and refuse to dispatch to agents too old for a task.
+- **Installer agent mode (S):** `install.sh --agent <hub> <code>` installs,
+  pairs and starts the agent in one step, so the node never runs a normal
+  Pylon UI on :8443 between installing and pairing.
+- **Agent rights (S):** an agent can run any task the hub sends for its node.
+  Consider limiting what it accepts (e.g. restores only when a local setting
+  allows them) for nodes in less trusted places.
 
 ## Next: backup features
 
@@ -269,14 +284,19 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
 - **Migration and HA (M):** migrate guests between nodes and show HA state
   (most useful once multi-node lands).
 - **Storage and network views (M):** read-only first, editing later.
-- **Roles in Pylon (M):** separate "can run backups", "can restore" and "can
-  change targets" rights, mapped to PVE privileges, instead of "Sys.Modify
-  means everything". Part of the admin standard.
-- **Audit log (S):** who changed a job or target, started a restore, or
-  deleted history or backups. Part of the admin standard (core).
-- **Persistent sessions (S):** keep people logged in across Pylon restarts
-  (sessions are in memory today, so every update logs everyone out). The
-  admin standard adds a sessions list (see "Admin standard").
+- ~~**Roles in Pylon (M)**~~, ~~**Audit log (S)**~~ and ~~**Persistent
+  sessions (S)**~~: done (unreleased); all three are part of the admin
+  standard above. Follow-ups:
+  - **Rights per pool or guest (S–M):** rights come from privileges on `/`
+    only. Check `/vms/<id>` and `/pool/<name>` too, so someone with
+    VM.Backup on one pool can back it up (and only it) from Pylon.
+  - **Audit to syslog (S):** also send entries to the journal/syslog so they
+    can be shipped off the node and can't be edited by someone with root on
+    it.
+  - **Sign out everywhere (S):** list your own sessions and end the others.
+  - ~~**Named accounts, root kept off custom domains**~~: done (unreleased).
+    Next: require two-factor sign-in for accounts used on a custom domain,
+    and a group-based option (roles on a Proxmox group instead of each user).
 - **Prometheus metrics (S):** backup age, size, duration and failures per
   guest, for Grafana alerting.
 - **Encryption key tools (S):** key fingerprint per backup in the manifest, a

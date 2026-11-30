@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
@@ -25,23 +26,26 @@ import (
 //go:embed all:dist
 var distFS embed.FS
 
-type session struct {
-	auth     pve.Auth
-	user     string
-	admin    bool
-	issued   time.Time
-	lastSeen time.Time
-}
-
 type Server struct {
 	Cfg   *config.Store
 	PVE   *pve.Client
 	Run   *backup.Runner
 	Sched *backup.Scheduler
 	Demo  bool
+	// DataDir holds sessions.json and audit.jsonl. Empty keeps both in memory.
+	DataDir string
+	Audit   *auditLog
+	// HostsFile overrides /etc/hosts when finding the node's own names (tests).
+	HostsFile string
+	// Hub dispatches work to agents on other nodes (nil: single node).
+	Hub *agent.Hub
+	// Fingerprint is the SHA-256 of this server's TLS certificate, which
+	// agents pin when they pair.
+	Fingerprint string
 
 	mu       sync.Mutex
-	sessions map[string]*session
+	saveMu   sync.Mutex          // serialises writes of sessions.json
+	sessions map[string]*session // keyed by sessionKey(cookie)
 	proxy    *httputil.ReverseProxy
 }
 
@@ -49,6 +53,11 @@ const cookieName = "pylon_session"
 
 func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backup.Scheduler) *Server {
 	s := &Server{Cfg: cfg, PVE: client, Run: run, Sched: sched, sessions: map[string]*session{}}
+	if run != nil {
+		s.DataDir = run.DataDir
+	}
+	s.Audit = openAudit(s.DataDir)
+	s.loadSessions()
 	target, _ := url.Parse(client.Base)
 	s.proxy = &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
@@ -70,54 +79,58 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 
 type authKey struct{}
 
-func (s *Server) reap() {
-	for range time.Tick(5 * time.Minute) {
-		s.mu.Lock()
-		for id, ss := range s.sessions {
-			if time.Since(ss.lastSeen) > 8*time.Hour || time.Since(ss.issued) > 24*time.Hour {
-				delete(s.sessions, id)
-			}
-		}
-		s.mu.Unlock()
-	}
-}
-
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
+	m.HandleFunc("GET /api/login-info", s.loginInfo)
 	m.HandleFunc("GET /api/me", s.authed(s.me))
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
 	m.HandleFunc("GET /api/overview", s.authed(s.overview))
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
-	m.HandleFunc("PUT /api/settings", s.admin(s.putSettings))
+	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
+	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
+
+	m.HandleFunc("GET /api/nodes", s.authed(s.listNodes))
+	m.HandleFunc("POST /api/agents/pair-code", s.need("configure", s.newPairCode))
+	m.HandleFunc("DELETE /api/agents/{id}", s.need("configure", s.removeAgent))
+	if s.Hub != nil {
+		s.Hub.OnPaired = s.onAgentPaired
+		m.Handle("/agent/v1/", s.Hub.Handler())
+	}
+
+	m.HandleFunc("GET /api/users", s.need("users", s.listUsers))
+	m.HandleFunc("POST /api/users", s.need("users", s.createUser))
+	m.HandleFunc("PUT /api/users/{id}", s.need("users", s.updateUser))
+	m.HandleFunc("DELETE /api/users/{id}", s.need("users", s.deleteUser))
+	m.HandleFunc("POST /api/users/{id}/password", s.need("users", s.setPassword))
 
 	m.HandleFunc("GET /api/targets", s.authed(s.listTargets))
-	m.HandleFunc("POST /api/targets", s.admin(s.saveTarget))
-	m.HandleFunc("PUT /api/targets/{id}", s.admin(s.saveTarget))
-	m.HandleFunc("DELETE /api/targets/{id}", s.admin(s.deleteTarget))
-	m.HandleFunc("POST /api/targets/test", s.admin(s.testTarget))
+	m.HandleFunc("POST /api/targets", s.need("configure", s.saveTarget))
+	m.HandleFunc("PUT /api/targets/{id}", s.need("configure", s.saveTarget))
+	m.HandleFunc("DELETE /api/targets/{id}", s.need("configure", s.deleteTarget))
+	m.HandleFunc("POST /api/targets/test", s.need("configure", s.testTarget))
 	m.HandleFunc("GET /api/targets/{id}/backups", s.authed(s.listBackups))
 	m.HandleFunc("GET /api/targets/{id}/manifest", s.authed(s.getManifest))
-	m.HandleFunc("DELETE /api/targets/{id}/backups", s.admin(s.deleteBackup))
+	m.HandleFunc("DELETE /api/targets/{id}/backups", s.need("configure", s.deleteBackup))
 
 	m.HandleFunc("GET /api/jobs", s.authed(s.listJobs))
-	m.HandleFunc("POST /api/jobs", s.admin(s.saveJob))
-	m.HandleFunc("PUT /api/jobs/{id}", s.admin(s.saveJob))
-	m.HandleFunc("DELETE /api/jobs/{id}", s.admin(s.deleteJob))
-	m.HandleFunc("POST /api/jobs/{id}/run", s.admin(s.runJob))
+	m.HandleFunc("POST /api/jobs", s.need("configure", s.saveJob))
+	m.HandleFunc("PUT /api/jobs/{id}", s.need("configure", s.saveJob))
+	m.HandleFunc("DELETE /api/jobs/{id}", s.need("configure", s.deleteJob))
+	m.HandleFunc("POST /api/jobs/{id}/run", s.need("backup", s.runJob))
 
 	m.HandleFunc("GET /api/runs", s.authed(s.listRuns))
 	m.HandleFunc("GET /api/runs/{id}", s.authed(s.getRun))
-	m.HandleFunc("POST /api/runs/{id}/cancel", s.admin(s.cancelRun))
-	m.HandleFunc("DELETE /api/runs/{id}", s.admin(s.deleteRun))
-	m.HandleFunc("POST /api/runs/delete-failed", s.admin(s.deleteFailedRuns))
+	m.HandleFunc("POST /api/runs/{id}/cancel", s.need("backup", s.cancelRun))
+	m.HandleFunc("DELETE /api/runs/{id}", s.need("configure", s.deleteRun))
+	m.HandleFunc("POST /api/runs/delete-failed", s.need("configure", s.deleteFailedRuns))
 	m.HandleFunc("GET /api/backup-options", s.authed(s.backupOptions))
 	m.HandleFunc("GET /api/schedule/preview", s.authed(s.schedulePreview))
-	m.HandleFunc("POST /api/restore", s.admin(s.restore))
-	m.HandleFunc("POST /api/backup-now", s.admin(s.backupNow))
-	m.HandleFunc("POST /api/keys/generate", s.admin(s.genKey))
+	m.HandleFunc("POST /api/restore", s.need("restore", s.restore))
+	m.HandleFunc("POST /api/backup-now", s.need("backup", s.backupNow))
+	m.HandleFunc("POST /api/keys/generate", s.need("configure", s.genKey))
 
 	m.Handle("/", s.static())
 	return securityHeaders(m)
@@ -185,38 +198,61 @@ func decode(r *http.Request, v any) error {
 
 func (s *Server) session(r *http.Request) (*session, string) {
 	c, err := r.Cookie(cookieName)
-	if err != nil {
+	if err != nil || c.Value == "" {
 		return nil, ""
 	}
+	key := sessionKey(c.Value)
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ss := s.sessions[c.Value]
+	ss := s.sessions[key]
 	if ss == nil {
 		return nil, ""
 	}
-	ss.lastSeen = time.Now()
-	return ss, c.Value
+	if ss.expired(now) {
+		delete(s.sessions, key)
+		return nil, ""
+	}
+	ss.LastSeen = now
+	return ss, key
 }
 
-// renew refreshes the PVE ticket (valid 2h) by logging in with the ticket itself.
+// renew refreshes the PVE ticket (valid 2h) by logging in with the ticket
+// itself, and re-reads the person's rights in case they changed in Proxmox.
 func (s *Server) renew(ctx context.Context, ss *session) {
-	if time.Since(ss.issued) < time.Hour || ss.auth.APIToken != "" {
+	s.mu.Lock()
+	due := ss.Auth.APIToken == "" && time.Since(ss.TicketAt) >= ticketRenew
+	user, ticket := ss.User, ss.Auth.Ticket
+	s.mu.Unlock()
+	if !due {
 		return
 	}
-	a, err := s.PVE.Login(ctx, ss.user, ss.auth.Ticket, "")
+	a, err := s.PVE.Login(ctx, user, ticket, "")
 	if err != nil {
 		return
 	}
+	rights := s.lookupRights(ctx, a)
 	s.mu.Lock()
-	ss.auth, ss.issued = a, time.Now()
+	ss.Auth, ss.TicketAt, ss.Rights = a, time.Now(), rights
 	s.mu.Unlock()
+	s.saveSessions()
 }
 
 func (s *Server) authed(h func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ss, _ := s.session(r)
+		ss, key := s.session(r)
 		if ss == nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "not logged in"})
+			return
+		}
+		// Root's session ends if root becomes blocked on this address (e.g.
+		// the setting changed, or a proxy now sits in front).
+		if s.rootBlocked(r, ss.User) {
+			s.mu.Lock()
+			delete(s.sessions, key)
+			s.mu.Unlock()
+			s.saveSessions()
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": rootBlockedMsg})
 			return
 		}
 		// CSRF: state-changing calls must carry a custom header, which a
@@ -228,16 +264,6 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, *session)) ht
 		s.renew(r.Context(), ss)
 		h(w, r, ss)
 	}
-}
-
-func (s *Server) admin(h func(http.ResponseWriter, *http.Request, *session)) http.HandlerFunc {
-	return s.authed(func(w http.ResponseWriter, r *http.Request, ss *session) {
-		if !ss.admin {
-			writeJSON(w, http.StatusForbidden, map[string]string{"error": "needs Sys.Modify on / in Proxmox"})
-			return
-		}
-		h(w, r, ss)
-	})
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -259,6 +285,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		user += "@" + realm
 	}
+	// Checked before asking Proxmox, so root's password can't be tried here.
+	if s.rootBlocked(r, user) {
+		s.audit(r, user, "login", "", "", errors.New("root sign-in is turned off on custom domains ("+requestHost(r)+")"))
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": rootBlockedMsg, "rootBlocked": true})
+		return
+	}
 	a, err := s.PVE.Login(r.Context(), user, in.Password, in.OTP)
 	if errors.Is(err, pve.ErrNeedTFA) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "two-factor code required", "needOTP": true})
@@ -266,27 +298,32 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		log.Printf("login failed for %s from %s", user, r.RemoteAddr)
+		s.audit(r, user, "login", "", "", errors.New("login failed"))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login failed"})
 		return
 	}
-	var perms map[string]map[string]int
-	_ = s.PVE.Do(r.Context(), a, http.MethodGet, "/access/permissions", url.Values{"path": {"/"}}, &perms)
-	admin := perms["/"]["Sys.Modify"] == 1
+	rights := s.lookupRights(r.Context(), a)
 
-	id := config.NewID(32)
+	cookie := config.NewID(32)
+	now := time.Now()
 	s.mu.Lock()
-	s.sessions[id] = &session{auth: a, user: a.Username, admin: admin, issued: time.Now(), lastSeen: time.Now()}
+	s.sessions[sessionKey(cookie)] = &session{Auth: a, User: a.Username, Rights: rights, Created: now, TicketAt: now,
+		LastSeen: now, Remote: remoteIP(r)}
 	s.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: id, Path: "/", HttpOnly: true,
-		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: 24 * 3600})
-	writeJSON(w, http.StatusOK, map[string]any{"user": a.Username, "admin": admin})
+	s.saveSessions()
+	s.audit(r, a.Username, "login", "", rights.Role(), nil)
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: cookie, Path: "/", HttpOnly: true,
+		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode, MaxAge: int(maxAge / time.Second)})
+	writeJSON(w, http.StatusOK, map[string]any{"user": a.Username, "admin": rights.Configure, "rights": rights})
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
-	if _, id := s.session(r); id != "" {
+	if ss, key := s.session(r); key != "" {
 		s.mu.Lock()
-		delete(s.sessions, id)
+		delete(s.sessions, key)
 		s.mu.Unlock()
+		s.saveSessions()
+		s.audit(r, ss.User, "logout", "", "", nil)
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: "/", MaxAge: -1})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -294,13 +331,18 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, ss *session) {
 	cfg := s.Cfg.Get()
-	writeJSON(w, http.StatusOK, map[string]any{"user": ss.user, "admin": ss.admin, "node": cfg.PVE.Node,
-		"version": backup.Version, "demo": s.Demo})
+	s.mu.Lock()
+	rights := ss.Rights
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"user": ss.User, "admin": rights.Configure, "rights": rights,
+		"role": rights.Role(), "privileges": RightPrivileges, "node": cfg.PVE.Node, "version": backup.Version, "demo": s.Demo,
+		"host": requestHost(r), "customDomain": s.customDomain(r), "rootBlockedHere": s.rootBlockedHere(r),
+		"isRoot": isRootUser(ss.User)})
 }
 
 func (s *Server) pveProxy(w http.ResponseWriter, r *http.Request, ss *session) {
 	s.mu.Lock()
-	a := ss.auth
+	a := ss.Auth
 	s.mu.Unlock()
 	r = r.WithContext(context.WithValue(r.Context(), authKey{}, a))
 	s.proxy.ServeHTTP(w, r)

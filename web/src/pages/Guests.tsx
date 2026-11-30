@@ -4,6 +4,7 @@ import { api, Backup, pve, Resource, Target, VzdumpOption } from '../api'
 import { useMe, useResources } from '../App'
 import { AreaChart, bytes, Card, Confirm, Drawer, duration, Empty, GuestIcon, Meter, Modal, pct, Segmented, Spinner, StatusBadge, Tags, useToast, usePoll, dateTime, Field } from '../ui'
 import { OptionsEditor, RestoreModal } from './Backups'
+import { useBackupNodes } from './Nodes'
 
 type Filter = 'all' | 'running' | 'stopped'
 
@@ -128,6 +129,7 @@ function PowerButtons({ g, compact }: { g: Resource; compact?: boolean }) {
 
 function GuestDrawer({ g, onClose }: { g: Resource; onClose: () => void }) {
   const me = useMe()
+  const { canRun, loaded } = useBackupNodes()
   const [tf, setTf] = useState<'hour' | 'day' | 'week'>('hour')
   const rrd = usePoll(() => pve<any[]>(`/nodes/${g.node}/${g.type}/${g.vmid}/rrddata?timeframe=${tf}&cf=AVERAGE`), 30000, [g.id, tf])
   const cfg = usePoll(() => pve<Record<string, any>>(`/nodes/${g.node}/${g.type}/${g.vmid}/config`), 0, [g.id])
@@ -152,7 +154,7 @@ function GuestDrawer({ g, onClose }: { g: Resource; onClose: () => void }) {
         <PowerButtons g={g} />
         <div className="spacer" />
         {!me.demo && <a className="btn" href={consoleUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Console</a>}
-        {me.admin && <button className="btn primary" onClick={() => setBackupNow(true)}><CloudUpload size={15} />Back up to S3</button>}
+        {me.rights.backup && <button className="btn primary" disabled={loaded && !canRun(g.node)} title={loaded && !canRun(g.node) ? `No Pylon on ${g.node}: add an agent under Nodes` : undefined} onClick={() => setBackupNow(true)}><CloudUpload size={15} />Back up to S3</button>}
       </div>
 
       <div className="grid g3">
@@ -197,7 +199,7 @@ function GuestBackups({ g }: { g: Resource }) {
     const out: (Backup & { targetId: string; targetName: string })[] = []
     for (const t of targets.data || []) {
       try {
-        const b = await api<Backup[]>(`/api/targets/${t.id}/backups?node=${encodeURIComponent(g.node)}`)
+        const b = await api<Backup[]>(`/api/targets/${t.id}/backups`) // every node's folder: the guest may have moved
         out.push(...b.filter((x) => x.vmid === g.vmid && x.type === g.type).map((x) => ({ ...x, targetId: t.id, targetName: t.name })))
       } catch { /* target offline */ }
     }
@@ -218,7 +220,7 @@ function GuestBackups({ g }: { g: Resource }) {
                 <td>{dateTime(b.time)} {b.encrypted && <span className="badge accent" style={{ marginLeft: 6 }}>encrypted</span>}</td>
                 <td className="muted">{b.targetName}</td>
                 <td className="muted">{bytes(b.size)}</td>
-                <td className="actions">{me.admin && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}</td>
+                <td className="actions">{me.rights.restore && <button className="btn sm" onClick={() => setRestore(b)}><RotateCcw size={13} />Restore</button>}</td>
               </tr>
             ))}
           </tbody>

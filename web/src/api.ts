@@ -44,7 +44,24 @@ export async function pve<T = any>(path: string, opts: { method?: string; form?:
 }
 
 // ---------- types ----------
-export interface Me { user: string; admin: boolean; node: string; version: string; demo: boolean }
+export interface Rights { backup: boolean; restore: boolean; configure: boolean; audit: boolean; users: boolean }
+export interface Me {
+  user: string; admin: boolean; rights: Rights; role: string; node: string; version: string; demo: boolean
+  host?: string; customDomain?: boolean; rootBlockedHere?: boolean; isRoot?: boolean
+  privileges: { Right: keyof Rights; Privilege: string; Label: string }[]
+}
+
+export interface NodeInfo {
+  node: string; online: boolean; role: 'hub' | 'agent' | 'none'; agentId?: string; connected?: boolean; version?: string
+  lastSeen?: string; pairedAt?: string; pairedBy?: string; remote?: string; versionMismatch?: boolean
+}
+export interface PylonRole { id: string; label: string; pveRole: string; help: string }
+export interface UserAccount {
+  userid: string; realm: string; enabled: boolean; expire?: number; email?: string; firstname?: string; lastname?: string; comment?: string
+  role: 'admin' | 'operator' | 'viewer' | 'custom' | 'none'; other?: string[]; isRoot: boolean; isYou: boolean
+}
+
+export interface AuditEntry { time: string; user: string; action: string; object?: string; detail?: string; ok: boolean; error?: string; remote?: string }
 
 export interface Resource {
   id: string; type: 'qemu' | 'lxc' | 'node' | 'storage'; node: string; vmid?: number; name?: string; status: string
@@ -68,7 +85,7 @@ export interface Job {
   retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; next?: string; lastRun?: Run
 }
 
-export interface GuestResult { vmid: number; type: string; name: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
+export interface GuestResult { vmid: number; type: string; name: string; node?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }
 
 export interface Run {
   id: string; kind: 'backup' | 'restore'; jobId?: string; jobName: string; targetId: string; trigger: string; user?: string
@@ -85,7 +102,7 @@ export interface Overview {
   recentRuns: Run[]; week: { ok: number; failed: number; bytes: number }
 }
 
-export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string; apiTokenSecret?: string; warning?: string }
+export interface Settings { node: string; pveUrl: string; insecureTLS: boolean; dumpDir: string; dumpStorage: string; hasApiToken: boolean; apiTokenId: string; apiToken?: string; apiTokenSecret?: string; warning?: string; allowRootOnCustomDomain?: boolean; localNames?: string[] }
 
 export interface VzdumpOption { key: string; value: string }
 export interface OptionSpec { key: string; label: string; kind: 'int' | 'string' | 'path'; min?: number; max?: number; repeatable?: boolean; placeholder?: string; help: string }
