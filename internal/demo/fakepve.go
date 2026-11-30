@@ -3,9 +3,10 @@
 package demo
 
 import (
-	"crypto/rand"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	mrand "math/rand/v2"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 type guest struct {
@@ -434,6 +437,9 @@ func (p *PVE) Start() string {
 
 // FakeVzdump imitates `vzdump <vmid> --stdout ...`: progress on stderr,
 // a few MiB of compressible data on stdout.
+// fakeLXC are the demo's containers; fake vzdump writes a tar for them.
+var fakeLXC = map[int]bool{103: true, 104: true, 106: true, 203: true}
+
 func FakeVzdump(args []string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, "usage: vzdump <vmid> --stdout")
@@ -449,28 +455,43 @@ func FakeVzdump(args []string) int {
 	log("status = running")
 	log("creating vzdump archive on stdout")
 	size := (8 + vmid%7*3) << 20
-	chunk := make([]byte, 1<<20)
-	rnd := make([]byte, 64<<10)
-	written := 0
-	for written < size {
-		_, _ = rand.Read(rnd)
-		for i := range chunk {
-			if i < len(rnd) {
-				chunk[i] = rnd[i]
-			} else {
-				chunk[i] = byte(i % 251)
-			}
+	compress := ""
+	for i, a := range args {
+		if a == "--compress" && i+1 < len(args) {
+			compress = args[i+1]
 		}
-		n, err := os.Stdout.Write(chunk)
-		if err != nil {
+	}
+	var out io.Writer = os.Stdout
+	var closer io.Closer
+	switch compress {
+	case "zstd":
+		zw, _ := zstd.NewWriter(os.Stdout, zstd.WithEncoderLevel(zstd.SpeedFastest))
+		out, closer = zw, zw
+	case "gzip":
+		gw := gzip.NewWriter(os.Stdout)
+		out, closer = gw, gw
+	}
+	next := 4 << 20
+	progress := func(n int) {
+		for n >= next {
+			log("%3d%% (%d MiB of %d MiB) in %ds", min(next*100/size, 100), next>>20, size>>20, next>>22)
+			next += 4 << 20
+		}
+		time.Sleep(60 * time.Millisecond)
+	}
+	write := WriteVMA
+	if fakeLXC[vmid] {
+		write = WriteTar
+	}
+	if err := write(out, size, progress); err != nil {
+		fmt.Fprintln(os.Stderr, "ERROR:", err)
+		return 1
+	}
+	if closer != nil {
+		if err := closer.Close(); err != nil {
 			fmt.Fprintln(os.Stderr, "ERROR:", err)
 			return 1
 		}
-		written += n
-		if written%(4<<20) == 0 {
-			log("%3d%% (%d MiB of %d MiB) in %ds", written*100/size, written>>20, size>>20, written>>22)
-		}
-		time.Sleep(60 * time.Millisecond)
 	}
 	log("backup is sparse: 0 B (0%%) total zero data")
 	log("transferred %d MiB", size>>20)

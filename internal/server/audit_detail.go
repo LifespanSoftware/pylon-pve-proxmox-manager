@@ -136,6 +136,7 @@ func (s *Server) jobChanges(old, new config.Job, clearedEncryption bool) string 
 		"retention", retentionText(old.Retention), retentionText(new.Retention),
 		"bandwidth MB/s", old.BandwidthMBps, new.BandwidthMBps,
 		"options", optionList(old.Options), optionList(new.Options),
+		"check after upload", old.VerifyAfter, new.VerifyAfter,
 		"encryption key", old.EncryptRecipient, new.EncryptRecipient)
 	switch {
 	case clearedEncryption:

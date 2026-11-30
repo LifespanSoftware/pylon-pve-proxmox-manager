@@ -364,10 +364,21 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request, _ *session)
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	if list == nil {
-		list = []s3store.Backup{}
+	// Each backup with its latest check, if it has been checked.
+	type backupView struct {
+		s3store.Backup
+		Verify *backup.Verification `json:"verify,omitempty"`
 	}
-	writeJSON(w, http.StatusOK, list)
+	checked := s.Run.Verified(r.PathValue("id"))
+	out := make([]backupView, 0, len(list))
+	for _, b := range list {
+		v := backupView{Backup: b}
+		if c, ok := checked[b.Key]; ok {
+			v.Verify = &c
+		}
+		out = append(out, v)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) getManifest(w http.ResponseWriter, r *http.Request, _ *session) {
@@ -711,6 +722,39 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request, ss *session) 
 	}
 	s.audit(r, ss.User, "run.cancel", object, runRef(id), err)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": ok})
+}
+
+// verify checks backups by reading them back from S3 (see backup.VerifyArchive).
+func (s *Server) verify(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		TargetID   string   `json:"targetId"`
+		Keys       []string `json:"keys"`
+		Identity   string   `json:"identity"`
+		Passphrase string   `json:"passphrase"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(in.Keys) > 500 {
+		writeErr(w, http.StatusBadRequest, errors.New("check at most 500 backups at once"))
+		return
+	}
+	id, err := s.Run.StartVerify(in.TargetID, in.Keys, backup.VerifyKey{Identity: in.Identity, Passphrase: in.Passphrase}, "manual", ss.User)
+	object := fmt.Sprintf("%d backup(s)", len(in.Keys))
+	if len(in.Keys) == 1 {
+		object = in.Keys[0]
+	}
+	detail := joinNonEmpty("in target "+s.targetName(in.TargetID), runRef(id))
+	if in.Identity != "" || in.Passphrase != "" {
+		detail += ", with a decryption key (not stored)"
+	}
+	s.audit(r, ss.User, "backup.verify", object, detail, err)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"runId": id})
 }
 
 func (s *Server) restore(w http.ResponseWriter, r *http.Request, ss *session) {

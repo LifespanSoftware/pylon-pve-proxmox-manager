@@ -27,11 +27,15 @@ import (
 var Version = "dev"
 
 type GuestResult struct {
-	VMID     int     `json:"vmid"`
-	Type     string  `json:"type"`
-	Name     string  `json:"name"`
-	Node     string  `json:"node,omitempty"`
-	Status   string  `json:"status"` // queued | running | ok | error | skipped
+	VMID   int    `json:"vmid"`
+	Type   string `json:"type"`
+	Name   string `json:"name"`
+	Node   string `json:"node,omitempty"`
+	Status string `json:"status"` // queued | running | ok | error | skipped
+	// Check is the archive's verification result (ok | partial | failed),
+	// when it was checked; Note says what was checked.
+	Check    string  `json:"check,omitempty"`
+	Note     string  `json:"note,omitempty"`
 	Error    string  `json:"error,omitempty"`
 	Key      string  `json:"key,omitempty"`
 	Bytes    int64   `json:"bytes"`
@@ -82,7 +86,7 @@ func (r *Run) Snapshot(withLog bool) *Run {
 	c := &Run{ID: r.ID, Kind: r.Kind, JobID: r.JobID, JobName: r.JobName, TargetID: r.TargetID, Trigger: r.Trigger,
 		User: r.User, Started: r.Started, Finished: r.Finished, Status: r.Status}
 	for _, g := range r.Guests {
-		gc := &GuestResult{VMID: g.VMID, Type: g.Type, Name: g.Name, Node: g.Node, Status: g.Status, Error: g.Error,
+		gc := &GuestResult{VMID: g.VMID, Type: g.Type, Name: g.Name, Node: g.Node, Status: g.Status, Error: g.Error, Check: g.Check, Note: g.Note,
 			Key: g.Key, Bytes: max(g.Bytes, g.bytes.Load()), Duration: g.Duration, Pruned: g.Pruned}
 		c.Guests = append(c.Guests, gc)
 	}
@@ -103,13 +107,14 @@ type Runner struct {
 	// or nil if that node has none. Nil means single-node.
 	Remote func(node string) Executor
 
-	mu     sync.Mutex
-	runs   []*Run
-	saveMu sync.Mutex // serialises writes of runs.json
+	mu       sync.Mutex
+	runs     []*Run
+	saveMu   sync.Mutex // serialises writes of runs.json
+	verified *verifications
 }
 
 func NewRunner(cfg *config.Store, client *pve.Client, dataDir string) *Runner {
-	r := &Runner{Cfg: cfg, PVE: client, DataDir: dataDir,
+	r := &Runner{Cfg: cfg, PVE: client, DataDir: dataDir, verified: openVerifications(dataDir),
 		Local: &LocalExecutor{PVE: client, DataDir: dataDir, Conf: func() config.PVE { return cfg.Get().PVE }}}
 	r.load()
 	r.Local.CleanupLeftovers()
@@ -427,6 +432,17 @@ func (r *Runner) runJob(ctx context.Context, run *Run, job config.Job, target co
 	wg.Wait()
 	if ctx.Err() != nil {
 		return errors.New("cancelled")
+	}
+	// Check each new archive before pruning, so a backup that fails its
+	// check never causes an older, good one to be deleted.
+	if job.VerifyAfter {
+		k := VerifyKey{Passphrase: job.EncryptPassphrase}
+		for _, gr := range run.Guests {
+			if gr.Status == "ok" && ctx.Err() == nil {
+				r.verifyGuest(ctx, run, gr, target.ID, store, k, true)
+				r.save()
+			}
+		}
 	}
 	if !job.Retention.Empty() {
 		r.prune(ctx, run, job, store)
