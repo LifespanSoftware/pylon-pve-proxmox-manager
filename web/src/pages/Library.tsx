@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { CloudUpload, Disc3, Download, HardDriveDownload, Package, RefreshCw, Search, Trash2 } from 'lucide-react'
-import { api, NodeFiles, S3File, Target } from '../api'
+import { CloudUpload, Copy, Disc3, Download, HardDriveDownload, Network, Package, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { api, Dupe, LibraryWhere, NodeFiles, S3File, ShareResult, Target } from '../api'
 import { useMe } from '../App'
 import { useBackupNodes } from './Nodes'
 import { bytes, Callout, Card, Confirm, dateTime, Empty, Field, Modal, Segmented, Spinner, usePoll, useToast } from '../ui'
@@ -21,6 +21,9 @@ export default function Library({ go }: { go: (to: string) => void }) {
   const [node, setNode] = useState('')
   useEffect(() => { if (!node && hub) setNode(hub) }, [hub])
   const local = usePoll(() => (node ? api<NodeFiles>(`/api/library/local?node=${encodeURIComponent(node)}`) : Promise.resolve(null)), 0, [node])
+  const where = usePoll(() => api<LibraryWhere>('/api/library/where'), 0)
+  const [sharing, setSharing] = useState<S3File[] | null>(null)
+  const [dedupe, setDedupe] = useState(false)
   const [q, setQ] = useState('')
   const [selLib, setSelLib] = useState<string[]>([])
   const [selLocal, setSelLocal] = useState<string[]>([])
@@ -33,6 +36,14 @@ export default function Library({ go }: { go: (to: string) => void }) {
     for (const f of lib.data || []) m[libKey(f.kind, f.name)] = f
     return m
   }, [lib.data])
+  // Local files that are also on a shared storage this node can use.
+  const sharedCopy: Record<string, { storage: string; size: number }> = {}
+  for (const f of local.data?.files || []) if (f.shared) sharedCopy[libKey(f.kind, f.name)] = { storage: f.storage, size: f.size }
+  const dupeOf = (f: { shared: boolean; kind: string; name: string; size: number }) => {
+    const c = !f.shared && sharedCopy[libKey(f.kind, f.name)]
+    return c && c.size === f.size ? c.storage : ''
+  }
+  const dupes = (local.data?.files || []).filter((f) => dupeOf(f))
   const ql = q.trim().toLowerCase()
   const libList = (lib.data || []).filter((f) => !ql || f.name.toLowerCase().includes(ql))
   const localList = (local.data?.files || []).filter((f) => !ql || f.name.toLowerCase().includes(ql))
@@ -62,28 +73,29 @@ export default function Library({ go }: { go: (to: string) => void }) {
             </select>
           )}
           <div className="search"><Search size={15} /><input className="input" placeholder="Find a file…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-          <button className="btn" onClick={() => { lib.reload(); local.reload() }}><RefreshCw size={15} />Refresh</button>
+          <button className="btn" onClick={() => { lib.reload(); local.reload(); where.reload() }}><RefreshCw size={15} />Refresh</button>
         </div>
       </div>
 
       <Card title={<>In the library {lib.data ? <span className="small muted" style={{ fontWeight: 400 }}>· {lib.data.length} file{lib.data.length === 1 ? '' : 's'}, {bytes(lib.data.reduce((a, f) => a + f.size, 0))}</span> : null}</>} flush
-        actions={me.rights.restore && selLib.length > 0 && <button className="btn sm primary" onClick={() => setSending(libList.filter((f) => selLib.includes(f.key)))}><HardDriveDownload size={14} />Send {selLib.length} to a node</button>}>
+        actions={me.rights.restore && selLib.length > 0 && <span className="row"><button className="btn sm" onClick={() => setSending(libList.filter((f) => selLib.includes(f.key)))}><HardDriveDownload size={14} />Send to a node</button><button className="btn sm primary" onClick={() => setSharing(libList.filter((f) => selLib.includes(f.key)))}><Network size={14} />Share {selLib.length} to all nodes</button></span>}>
         {lib.error ? <div className="card-body"><Callout tone="err">{String(lib.error)}</Callout></div> : !lib.data ? <div className="card-body"><Spinner /></div> : libList.length === 0 ? (
           <div className="card-body small muted">{ql ? 'Nothing matches.' : 'The library is empty. Upload ISO images and templates from a node below.'}</div>
         ) : (
           <div className="table-wrap">
             <table className="table">
-              <thead><tr>{me.rights.restore && <th style={{ width: 32 }} />}<th>File</th><th>Size</th><th>From</th><th>Uploaded</th><th>SHA-256</th><th /></tr></thead>
+              <thead><tr>{me.rights.restore && <th style={{ width: 32 }} />}<th>File</th><th>Size</th><th>Available on</th><th>Uploaded</th><th>SHA-256</th><th /></tr></thead>
               <tbody>
                 {libList.map((f) => (
                   <tr key={f.key}>
                     {me.rights.restore && <td><input type="checkbox" aria-label={`Select ${f.name}`} checked={selLib.includes(f.key)} onChange={(e) => setSelLib(e.target.checked ? [...selLib, f.key] : selLib.filter((k) => k !== f.key))} /></td>}
                     <td><div className="row" style={{ gap: 10 }}><KindIcon kind={f.kind} /><div><b className="lib-name">{f.name}</b><div className="small muted">{KIND[f.kind]}</div></div></div></td>
                     <td className="mono small nowrap">{bytes(f.size)}</td>
-                    <td className="small">{f.manifest ? <span className="mono">{f.manifest.node}:{f.manifest.storage}</span> : <span className="muted">—</span>}</td>
+                    <td className="small"><Coverage w={where.data} kind={f.kind} name={f.name} /></td>
                     <td className="small muted nowrap">{dateTime(f.manifest?.created || f.time)}</td>
                     <td className="mono small muted" title={f.manifest?.sha256}>{f.manifest ? f.manifest.sha256.slice(0, 12) + '…' : 'no manifest'}</td>
                     <td className="actions">
+                      {me.rights.restore && <button className="btn sm ghost" onClick={() => setSharing([f])} title="Make it usable on every node with as few copies as possible"><Network size={13} />Share</button>}
                       {me.rights.restore && <button className="btn sm ghost" onClick={() => setSending([f])}><Download size={13} />Send to node</button>}
                       {me.rights.configure && <button className="btn sm ghost icon" title="Delete from the library" aria-label={`Delete ${f.name}`} onClick={() => setDeleting(f)}><Trash2 size={14} /></button>}
                     </td>
@@ -96,7 +108,7 @@ export default function Library({ go }: { go: (to: string) => void }) {
       </Card>
 
       <Card flush title={<span className="row wrap" style={{ gap: 10 }}>On a node {pylonNodes.length > 1 && <Segmented value={node} options={pylonNodes.map((n) => ({ value: n, label: n }))} onChange={(n) => { setNode(n); setSelLocal([]) }} />}</span>}
-        actions={me.rights.backup && selLocal.length > 0 && <button className="btn sm primary" disabled={busy || !targetId} onClick={upload}>{busy ? <Spinner /> : <CloudUpload size={14} />}Upload {selLocal.length} to the library</button>}>
+        actions={<span className="row">{me.rights.configure && dupes.length > 0 && <button className="btn sm" onClick={() => setDedupe(true)}><Copy size={14} />Remove local duplicates ({dupes.length})</button>}{me.rights.backup && selLocal.length > 0 && <button className="btn sm primary" disabled={busy || !targetId} onClick={upload}>{busy ? <Spinner /> : <CloudUpload size={14} />}Upload {selLocal.length} to the library</button>}</span>}>
         {local.error ? <div className="card-body"><Callout tone="err">{String(local.error)}</Callout></div> : !local.data ? <div className="card-body"><Spinner /></div> : localList.length === 0 ? (
           <div className="card-body small muted">{ql ? 'Nothing matches.' : `No ISO images or templates on ${node}'s storages.`}</div>
         ) : (
@@ -113,7 +125,7 @@ export default function Library({ go }: { go: (to: string) => void }) {
                       <td className="mono small">{f.storage}{local.data!.storages.find((s) => s.storage === f.storage)?.shared ? <span className="muted"> (shared)</span> : null}</td>
                       <td className="mono small nowrap">{bytes(f.size)}</td>
                       <td className="small muted nowrap">{dateTime(f.ctime * 1000)}</td>
-                      <td>{!l ? <span className="small muted">not uploaded</span> : l.size === f.size ? <span className="badge ok">in library</span> : <span className="badge warn" title="Same name, different size">differs</span>}</td>
+                      <td><span className="row wrap" style={{ gap: 6 }}>{!l ? <span className="small muted">not uploaded</span> : l.size === f.size ? <span className="badge ok">in library</span> : <span className="badge warn" title="Same name, different size">differs</span>}{dupeOf(f) && <span className="badge warn" title={`The same file is on ${dupeOf(f)}, which this node can use`}>duplicate of {dupeOf(f)}</span>}</span></td>
                     </tr>
                   )
                 })}
@@ -124,6 +136,8 @@ export default function Library({ go }: { go: (to: string) => void }) {
       </Card>
 
       {sending && <SendModal files={sending} targetId={targetId} nodes={pylonNodes} defaultNode={node} onClose={() => setSending(null)} onSent={(n) => { setSending(null); setSelLib([]); toast('ok', `Sending to ${n} started. Progress is in Backup history.`); if (n === node) setTimeout(local.reload, 2000) }} />}
+      {sharing && <ShareModal files={sharing} targetId={targetId} onClose={() => setSharing(null)} onDone={() => { setSharing(null); setSelLib([]); setTimeout(() => { where.reload(); local.reload() }, 3000) }} />}
+      {dedupe && <DedupeModal node={node} onClose={() => setDedupe(false)} onDone={() => { setDedupe(false); local.reload(); where.reload() }} />}
       {deleting && (
         <Confirm title={`Delete ${deleting.name} from the library?`} danger confirm="Delete" onClose={() => setDeleting(null)}
           body="It's removed from the S3 bucket. Copies already on nodes stay."
@@ -181,6 +195,119 @@ function SendModal({ files, targetId, nodes, defaultNode, onClose, onSent }: { f
       )}
       <div className="small muted" style={{ marginTop: 12 }}>The node downloads straight from S3 and checks each file against the SHA-256 recorded when it was uploaded. A file that doesn't match isn't saved.</div>
       {err && <div style={{ marginTop: 12 }}><Callout tone="err">{err}</Callout></div>}
+    </Modal>
+  )
+}
+
+/** Which nodes can use a library file: a copy on shared storage counts for every node that has it. */
+function Coverage({ w, kind, name }: { w?: LibraryWhere | null; kind: string; name: string }) {
+  if (!w) return <span className="muted">…</span>
+  const list = w.where[libKey(kind, name)] || []
+  const nodes = [...new Set(list.map((p) => p.node))]
+  const shared = [...new Set(list.filter((p) => p.shared).map((p) => p.storage))]
+  const local = list.filter((p) => !p.shared)
+  if (!nodes.length) return <span className="muted">no node yet</span>
+  const all = w.nodes.length > 0 && w.nodes.every((n) => nodes.includes(n))
+  return (
+    <div className="stack" style={{ gap: 2 }}>
+      <span>{all ? <span className="badge ok">all nodes</span> : <><b>{nodes.length}</b> of {w.nodes.length} nodes</>}</span>
+      <span className="muted">
+        {shared.map((s) => <span key={s} className="mono">{s} (shared) </span>)}
+        {local.length > 0 && <span className="mono">{local.map((p) => `${p.node}:${p.storage}`).join(', ')}</span>}
+      </span>
+    </div>
+  )
+}
+
+function ShareModal({ files, targetId, onClose, onDone }: { files: S3File[]; targetId: string; onClose: () => void; onDone: () => void }) {
+  const toast = useToast()
+  const items = files.map((f) => ({ kind: f.kind, name: f.name }))
+  const plan = usePoll(() => api<ShareResult>('/api/library/share', { body: { targetId, items, dryRun: true } }), 0)
+  const [busy, setBusy] = useState(false)
+  const p = plan.data
+  const copies = p?.plan.reduce((a, x) => a + x.names.length, 0) || 0
+  const size = (names: string[]) => names.reduce((a, n) => a + (files.find((f) => f.name === n)?.size || 0), 0)
+  const go = async () => {
+    setBusy(true)
+    try {
+      const r = await api<ShareResult>('/api/library/share', { body: { targetId, items } })
+      const failed = r.plan.filter((x) => x.error)
+      if (failed.length) toast('err', failed.map((x) => `${x.node}:${x.storage}: ${x.error}`).join('; '))
+      else toast('ok', `Sending ${copies} cop${copies === 1 ? 'y' : 'ies'}. Progress is in Backup history.`)
+      onDone()
+    } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={files.length === 1 ? <>Share <span className="mono">{files[0].name}</span> to all nodes</> : `Share ${files.length} files to all nodes`} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !p || copies === 0} onClick={go}>{busy ? <Spinner /> : <Network size={15} />}{copies ? `Send ${copies} cop${copies === 1 ? 'y' : 'ies'}` : 'Nothing to send'}</button></>}>
+      {plan.error ? <Callout tone="err">{String(plan.error)}</Callout> : !p ? <Spinner /> : (
+        <div className="stack">
+          <div className="small muted">Pylon puts one copy on shared storage that the nodes have in common, and only gives a node its own copy when no shared storage reaches it. Nodes that can already use a file are left alone.</div>
+          {p.plan.length > 0 && (
+            <div className="card">
+              <table className="table">
+                <thead><tr><th>Copy to</th><th>Files</th><th>Usable on</th></tr></thead>
+                <tbody>
+                  {p.plan.map((x) => (
+                    <tr key={x.node + x.storage}>
+                      <td><span className="mono">{x.storage}</span> {x.shared ? <span className="badge info">shared</span> : <span className="small muted">on {x.node}</span>}<div className="small muted">{bytes(size(x.names))}</div></td>
+                      <td className="small">{x.names.map((n) => <div key={n} className="lib-name">{n}</div>)}</td>
+                      <td className="small">{x.covers.join(', ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {p.skipped.length > 0 && (
+            <div className="small stack" style={{ gap: 4 }}>
+              {p.skipped.map((x, i) => <div key={i}><span className="lib-name"><b>{x.name}</b></span>{x.node ? ` on ${x.node}` : ''}: <span className="muted">{x.why}</span></div>)}
+            </div>
+          )}
+          {p.plan.some((x) => !x.shared) && !p.plan.some((x) => x.shared) && <Callout tone="info">No shared storage takes these files, so each node gets its own copy. Add ISO image or container template content to an NFS or CIFS storage in Proxmox to keep one copy for all nodes.</Callout>}
+        </div>
+      )}
+    </Modal>
+  )
+}
+
+function DedupeModal({ node, onClose, onDone }: { node: string; onClose: () => void; onDone: () => void }) {
+  const toast = useToast()
+  const list = usePoll(() => api<{ duplicates: Dupe[] }>('/api/library/dedupe', { body: { node } }), 0)
+  const [busy, setBusy] = useState(false)
+  const d = list.data?.duplicates || []
+  const removable = d.filter((x) => !x.used)
+  const go = async () => {
+    setBusy(true)
+    try {
+      const r = await api<{ duplicates: Dupe[]; freed: number }>('/api/library/dedupe', { body: { node, apply: true } })
+      const failed = r.duplicates.filter((x) => x.error)
+      toast(failed.length ? 'err' : 'ok', failed.length ? `${failed.length} couldn't be removed: ${failed[0].error}` : `Freed ${bytes(r.freed)} on ${node}`)
+      onDone()
+    } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={`Remove local duplicates on ${node}`} onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn danger solid" disabled={busy || !removable.length} onClick={go}>{busy ? <Spinner /> : <Trash2 size={15} />}Remove {removable.length} ({bytes(removable.reduce((a, x) => a + x.size, 0))})</button></>}>
+      {!list.data ? <Spinner /> : (
+        <div className="stack">
+          <div className="small muted">These files are on {node}'s own storage and also, identical in name and size, on shared storage {node} can use. Removing the local copy frees space; guests and new installs use the shared one.</div>
+          <div className="card">
+            <table className="table">
+              <tbody>
+                {d.map((x) => (
+                  <tr key={x.volid}>
+                    <td className="mono small lib-name">{x.volid}</td>
+                    <td className="small muted">same as <span className="mono">{x.shared}</span></td>
+                    <td className="mono small nowrap">{bytes(x.size)}</td>
+                    <td>{x.used ? <span className="badge" title="Detach it from the guest first">kept: attached to {x.used}</span> : <span className="badge warn">remove</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </Modal>
   )
 }

@@ -453,6 +453,9 @@ func (p *PVE) guestRoute(w http.ResponseWriter, r *http.Request, g *guest, rest 
 			cfg := map[string]any{"name": g.Name, "cores": g.MaxCPU, "sockets": 1, "memory": g.MaxMem >> 20, "ostype": "l26",
 				"scsi0": fmt.Sprintf("local-zfs:vm-%d-disk-0,discard=on,size=%dG", g.VMID, g.MaxDisk/GiB),
 				"bios":  "ovmf", "machine": "q35", "agent": "1", "boot": "order=scsi0", "tags": g.Tags, "onboot": 1}
+			if g.VMID == 105 { // the lab VM still has its driver ISO attached
+				cfg["ide2"] = "local:iso/virtio-win-0.1.271.iso,media=cdrom,size=3M"
+			}
 			for k, v := range guestNets(g) {
 				cfg[k] = v
 			}
@@ -596,6 +599,14 @@ func (p *PVE) storageContent(w http.ResponseWriter, r *http.Request, path string
 			}
 		}
 		data(w, out)
+	case r.Method == http.MethodDelete && (strings.Contains(volid, ":iso/") || strings.Contains(volid, ":vztmpl/")):
+		if p.deleteFile(node, storage, volid) {
+			t := p.addTask(node, "imgdel", "", "root@pam", time.Now(), time.Now())
+			data(w, t.UPID)
+			return true
+		}
+		w.WriteHeader(500)
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": nil, "message": "volume does not exist\n"})
 	case r.Method == http.MethodDelete && volid != "":
 		for i, v := range p.vols {
 			if on(v) && v.Volid == volid {

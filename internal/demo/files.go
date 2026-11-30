@@ -97,4 +97,23 @@ func SeedFiles(dir string) {
 	put("pve1/local/template/cache/ubuntu-24.04-standard_24.04-2_amd64.tar.zst", 3<<20, 90*day)
 	put("pve2/local/template/cache/alpine-3.22-default_20250617_amd64.tar.xz", 1<<20, 40*day)
 	put("shared/nas-nfs/template/iso/Win11_24H2_English_x64.iso", 12<<20, 200*day)
+	// The NAS also has copies of two of pve1's ISOs: local duplicates to
+	// remove (virtio-win stays: VM 105 has it attached from local).
+	put("shared/nas-nfs/template/iso/debian-13.2.0-amd64-netinst.iso", 6<<20, 20*day)
+	put("shared/nas-nfs/template/iso/virtio-win-0.1.271.iso", 3<<20, 120*day)
+}
+
+// deleteFile removes an ISO image or template volume from disk.
+func (p *PVE) deleteFile(node, storage, volid string) bool {
+	dir := p.storageDir(node, storage)
+	_, rest, ok := strings.Cut(volid, ":")
+	if dir == "" || !ok {
+		return false
+	}
+	sub, name, _ := strings.Cut(rest, "/")
+	content := map[string]string{"iso": "iso", "vztmpl": "vztmpl"}[sub]
+	if content == "" || strings.Contains(name, "/") {
+		return false
+	}
+	return os.Remove(filepath.Join(dir, contentSub[content], name)) == nil
 }

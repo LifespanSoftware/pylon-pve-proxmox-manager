@@ -300,6 +300,9 @@ manifest next to it).
   the storage's folder and checks the SHA-256 before the file appears. (Built
   this way instead of Proxmox's `download-url`, which needs extra privileges
   and can't reach a bucket with a self-signed certificate.)
+- **One copy for all nodes:** done. "Share to all nodes" puts one copy on
+  shared storage the nodes have in common, and duplicates on local storage
+  can be removed (ISOs attached to a VM are kept).
 - **Still to do, with cleanup:** a cleanup rule that removes local ISOs and
   templates that are safely in the Library and unused (no guest has them
   attached) for N days.

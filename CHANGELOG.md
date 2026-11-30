@@ -19,6 +19,15 @@ entry before tagging. The release workflow fails if the tag has no section.
   they're saved. A file that doesn't match is never kept, and nothing is
   overwritten unless you tick Replace. The node streams straight to and from
   S3, through its agent on other nodes.
+  - **One copy for all nodes:** each library file shows which nodes can
+    already use it (a copy on shared storage counts for every node that has
+    that storage). **Share to all nodes** plans the fewest copies, shown
+    before anything is sent: one copy on shared storage (NFS, CIFS…) that
+    the nodes have in common, and a node's own copy only where no shared
+    storage reaches it.
+  - **Remove local duplicates** deletes a node's local ISO or template when
+    the same file (name and size) is on shared storage that node can use.
+    An ISO still attached to a VM is kept.
 - **Host config backup** (Protection → Host config) copies each node's own
   configuration to S3 every day: `/etc/pve` (guest and cluster config,
   storage, users, certificates), network, hosts, DNS, fstab, SSH host keys

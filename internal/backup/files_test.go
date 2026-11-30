@@ -93,8 +93,8 @@ func TestLibraryRoundTrip(t *testing.T) {
 		t.Fatalf("manifest: %v %+v", err, m)
 	}
 
-	// Send it to the shared NFS storage, then check the bytes.
-	id, err = e.r.StartLibrary(LibraryRequest{TargetID: "t", Op: "download", Node: "pve1", Storage: "nas-nfs",
+	// Send it to the shared NFS storage (which has an older copy), then check the bytes.
+	id, err = e.r.StartLibrary(LibraryRequest{TargetID: "t", Op: "download", Node: "pve1", Storage: "nas-nfs", Overwrite: true,
 		Items: []LibraryItem{{Kind: "iso", Name: iso}}}, e.auth, "root@pam")
 	if err != nil {
 		t.Fatal(err)
