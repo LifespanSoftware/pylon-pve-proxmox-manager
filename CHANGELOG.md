@@ -28,6 +28,15 @@ entry before tagging. The release workflow fails if the tag has no section.
 - Restores can go to any node with Pylon (a new Node field). Restoring over a
   guest that lives on another node is refused before anything downloads.
 - The demo has an agent for its second node, pve2.
+- Updates page (System → Updates): this Pylon's version, the latest release
+  and its notes (checked on GitHub every 6 hours, or with **Check now**), the
+  result of the node's last update check and when the next one runs, and each
+  node's version. Administrators can update now, retry a release that failed
+  to start, and switch automatic updates on or off. The top bar shows when an
+  update is available, and each browser is told once after Pylon is updated.
+  Starting an update and switching automatic updates are in the audit log.
+- `pylon-update` records each run's outcome in `update-state.json` (up to
+  date, updated, waited for a backup, rolled back, …) for the Updates page.
 
 - Users page (System → Users): add, edit, disable and remove Proxmox
   accounts, set their passwords, and give each a role: **Administrator**
@@ -82,6 +91,11 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Fixed
 
+- `pylon-update` on agent nodes: it checked that Pylon came back by calling
+  its web UI, which agents don't have, so it would have rolled back every
+  update; and it looked for running backups in the hub's history, so it could
+  have restarted an agent mid-backup. Agents now write `agent-status.json`,
+  which the updater reads for both.
 - Cancelling a backup could take until vzdump finished: only vzdump itself
   was stopped, and a child process (tar, vma, a compressor) kept the stream
   open. Cancel now signals vzdump's whole process group and stops the upload

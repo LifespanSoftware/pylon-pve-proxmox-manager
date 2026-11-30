@@ -120,6 +120,10 @@ pylon-update
 
 `--version v0.1.0` installs (or rolls back to) a specific release and `--force` retries one that failed. Logs are in `journalctl -u pylon-update`. Turn automatic updates off with `systemctl disable --now pylon-update.timer`.
 
+Pylon shows all this under **System → Updates**: its version and the latest release with its notes, the result of the node's last update check, when the next one runs, and every node's version. Administrators can update now, retry a release that failed, and switch automatic updates on or off there. The top bar says when an update is available, and after an update each browser is told once what version it's now on.
+
+Agent nodes update themselves the same way. They have no web UI, so the updater reads the agent's status file (`agent-status.json`) instead: it waits while the agent is running a backup or restore, and counts the update as working once the new agent has started.
+
 ## Releases
 
 Releases are automatic. Add a section for the new version to [CHANGELOG.md](CHANGELOG.md) and push it to `main`:

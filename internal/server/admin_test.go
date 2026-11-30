@@ -249,3 +249,29 @@ func TestAuditTrim(t *testing.T) {
 		t.Fatalf("reloaded %d entries, %d lines", len(b.entries), b.lines)
 	}
 }
+
+func TestUpdatesEndpoints(t *testing.T) {
+	e := newEnv(t)
+	root, viewer := e.login("root@pam"), e.login("viewer@pve")
+	_ = os.WriteFile(filepath.Join(e.dir, "update-state.json"), []byte(`{"time":"2026-11-30T05:31:00Z","result":"busy","current":"v0.3.0","latest":"v0.4.0","message":"a backup was running","check":false}`), 0o644)
+	var st map[string]any
+	_ = json.Unmarshal(e.do("GET", "/api/updates", viewer, nil).Body.Bytes(), &st)
+	if lr, _ := st["lastRun"].(map[string]any); lr["result"] != "busy" || st["managed"] != false {
+		t.Fatalf("status: %v", st)
+	}
+	// No updater on this machine: refused, and audited.
+	if w := e.do("POST", "/api/updates/run", root, nil); w.Code != 409 || !strings.Contains(w.Body.String(), "install.sh") {
+		t.Errorf("run unmanaged: %d %s", w.Code, w.Body)
+	}
+	if w := e.do("POST", "/api/updates/run", viewer, nil); w.Code != 403 {
+		t.Errorf("viewer run: %d", w.Code)
+	}
+	if w := e.do("PUT", "/api/updates/auto", viewer, map[string]bool{"enabled": false}); w.Code != 403 {
+		t.Errorf("viewer auto: %d", w.Code)
+	}
+	var list []AuditEntry
+	_ = json.Unmarshal(e.do("GET", "/api/audit?action=update", root, nil).Body.Bytes(), &list)
+	if len(list) != 1 || list[0].OK {
+		t.Errorf("audit: %+v", list)
+	}
+}

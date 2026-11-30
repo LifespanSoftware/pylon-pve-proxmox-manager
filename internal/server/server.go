@@ -21,6 +21,7 @@ import (
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
+	"github.com/pylon-ve/pylon/internal/updates"
 )
 
 //go:embed all:dist
@@ -42,6 +43,10 @@ type Server struct {
 	// Fingerprint is the SHA-256 of this server's TLS certificate, which
 	// agents pin when they pair.
 	Fingerprint string
+	// Updates checks GitHub for releases; Systemd runs the node's updater.
+	// Either may be nil (tests, development).
+	Updates *updates.Checker
+	Systemd *updates.Systemd
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -93,6 +98,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
 
 	m.HandleFunc("GET /api/nodes", s.authed(s.listNodes))
+	m.HandleFunc("GET /api/updates", s.authed(s.getUpdates))
+	m.HandleFunc("POST /api/updates/run", s.need("configure", s.runUpdate))
+	m.HandleFunc("PUT /api/updates/auto", s.need("configure", s.setAutoUpdate))
 	m.HandleFunc("POST /api/agents/pair-code", s.need("configure", s.newPairCode))
 	m.HandleFunc("DELETE /api/agents/{id}", s.need("configure", s.removeAgent))
 	if s.Hub != nil {

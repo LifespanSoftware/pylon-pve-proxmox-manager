@@ -1,0 +1,123 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sort"
+	"time"
+
+	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/updates"
+)
+
+type nodeVersion struct {
+	Node    string `json:"node"`
+	Role    string `json:"role"` // hub | agent
+	Version string `json:"version,omitempty"`
+	Behind  bool   `json:"behind"` // an older release than the latest
+}
+
+// getUpdates: this Pylon's version, the latest release, and what the
+// node's updater did last. Any signed-in person may see it.
+func (s *Server) getUpdates(w http.ResponseWriter, r *http.Request, _ *session) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	writeJSON(w, http.StatusOK, s.updateStatus(ctx, r.URL.Query().Get("refresh") == "1"))
+}
+
+func (s *Server) updateStatus(ctx context.Context, refresh bool) map[string]any {
+	cur := backup.Version
+	res := map[string]any{"current": cur, "release": updates.IsRelease(cur)}
+	if s.Updates != nil {
+		latest, checked, err := s.Updates.Latest(ctx, refresh)
+		if latest != nil {
+			res["latest"] = latest
+			res["updateAvailable"] = updates.Newer(cur, latest.Tag)
+		}
+		if !checked.IsZero() {
+			res["checked"] = checked
+		}
+		if err != nil {
+			res["latestError"] = err.Error()
+		}
+	}
+	if st := updates.ReadState(s.DataDir); st != nil {
+		res["lastRun"] = st
+	}
+	if f := updates.Failed(s.DataDir); f != "" {
+		res["failed"] = f
+	}
+	managed := s.Systemd != nil && s.Systemd.Managed(ctx)
+	res["managed"] = managed
+	if managed {
+		res["autoUpdate"] = s.Systemd.TimerEnabled(ctx)
+		res["running"] = s.Systemd.Running(ctx)
+		if t := s.Systemd.NextRun(ctx); t != nil {
+			res["nextRun"] = t
+		}
+	}
+	// Every node's version, so agents left behind show up.
+	var latestTag string
+	if l, ok := res["latest"].(*updates.Release); ok {
+		latestTag = l.Tag
+	}
+	nodes := []nodeVersion{{Node: s.Cfg.Get().PVE.Node, Role: "hub", Version: cur, Behind: updates.Newer(cur, latestTag)}}
+	if s.Hub != nil {
+		for _, a := range s.Hub.Agents() {
+			nodes = append(nodes, nodeVersion{Node: a.Node, Role: "agent", Version: a.Version, Behind: updates.Newer(a.Version, latestTag)})
+		}
+	}
+	sort.SliceStable(nodes[1:], func(i, j int) bool { return nodes[1+i].Node < nodes[1+j].Node })
+	res["nodes"] = nodes
+	return res
+}
+
+func (s *Server) runUpdate(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Force bool `json:"force"`
+	}
+	_ = decode(r, &in)
+	ctx := r.Context()
+	var err error
+	switch {
+	case s.Systemd == nil || !s.Systemd.Managed(ctx):
+		err = errors.New("this Pylon wasn't installed with install.sh, so it has no updater to run")
+	case s.Systemd.Running(ctx):
+		err = errors.New("an update is already running")
+	default:
+		err = s.Systemd.Start(ctx, in.Force)
+	}
+	detail := "update started"
+	if in.Force {
+		detail = "update started with --force"
+	}
+	s.audit(r, ss.User, "update.run", backup.Version, detail, err)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) setAutoUpdate(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var err error
+	if s.Systemd == nil || !s.Systemd.Managed(r.Context()) {
+		err = errors.New("this Pylon wasn't installed with install.sh, so it has no update timer")
+	} else {
+		err = s.Systemd.SetTimer(r.Context(), in.Enabled)
+	}
+	s.audit(r, ss.User, "update.auto", "", map[bool]string{true: "automatic updates on", false: "automatic updates off"}[in.Enabled], err)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

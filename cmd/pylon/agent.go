@@ -121,7 +121,7 @@ func runAgent(dataDir string, acfg agent.Config) {
 	ex.CleanupLeftovers()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	a := &agent.Agent{Cfg: acfg, Exec: ex, Version: version}
+	a := &agent.Agent{Cfg: acfg, Exec: ex, Version: version, StatusFile: filepath.Join(dataDir, "agent-status.json")}
 	if err := a.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Fatalf("agent stopped: %v", err)
 	}
