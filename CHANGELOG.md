@@ -9,6 +9,17 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+### Before you upgrade
+
+- Checking a backup downloads the whole archive from S3, which some
+  providers charge for. "Check each backup after it's uploaded" is off for
+  existing jobs; turn it on per job.
+- The VM image (VMA) check follows Proxmox's published format but hasn't been
+  run against real vzdump output yet. Check one real VM backup you know
+  restores fine; if that check fails, the check is wrong, not the backup.
+
 ### Added
 
 - Backup checks: Pylon downloads a backup from S3 and checks it without
@@ -287,7 +298,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.2.1...v0.2.2
