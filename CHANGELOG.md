@@ -9,12 +9,23 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
 ### Before you upgrade
 
 - Secrets in `/var/lib/pylon/config.json` are now encrypted with a key in
-  `/var/lib/pylon/secret.key`, created and applied on the first start. Keep
-  the two files together if you move or restore Pylon by hand: the config
-  can't be read without its key. Host config copies include both.
+  `/var/lib/pylon/secret.key`, created and applied on the first start (on
+  agents too). Keep the two files together if you move or restore Pylon by
+  hand: the config can't be read without its key. Host config copies
+  include both.
+- Failed sign-ins are now limited. If you reach Pylon through a reverse
+  proxy on another machine with a public address, all visitors share its
+  address, so twenty failures from anyone would block everyone for 15
+  minutes. A proxy on the node itself, on the local network or a Cloudflare
+  Tunnel is fine: Pylon uses the visitor's own address.
+- The Claude connector is off until you turn it on. Claude needs to reach
+  Pylon over https (for example through a Cloudflare Tunnel), and connecting
+  needs a named admin account where root is blocked on custom domains.
 
 ### Added
 
@@ -440,7 +451,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.3.0...v0.4.0
