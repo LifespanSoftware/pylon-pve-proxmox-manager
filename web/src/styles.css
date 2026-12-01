@@ -323,3 +323,11 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
 .guest-icon.vztmpl { background: color-mix(in srgb, var(--chart-2) 16%, transparent); color: var(--chart-2); }
 .guest-icon.host { background: var(--bg-sunken); color: var(--text-2); }
 .lib-name { word-break: break-all; }
+
+/* Overview: needs attention */
+.attention { display: flex; flex-direction: column; }
+.attention-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 18px; border: 0; border-bottom: 1px solid var(--border); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.attention-item:last-child { border-bottom: 0; }
+.attention-item:hover:not(:disabled) { background: var(--bg-hover); }
+.attention-item:disabled { cursor: default; }
+.attention-item > svg { flex: none; margin-top: 2px; }

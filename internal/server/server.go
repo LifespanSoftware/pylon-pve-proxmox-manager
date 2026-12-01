@@ -49,11 +49,15 @@ type Server struct {
 	// Either may be nil (tests, development).
 	Updates *updates.Checker
 	Systemd *updates.Systemd
+	// Changelog is CHANGELOG.md, embedded at build time.
+	Changelog string
 	// Cleaner removes old logs and local backups on this node (nil: off).
 	Cleaner   *cleanup.Cleaner
 	cleanups  cleanupState
 	transfers transferStore
 	limits    *loginLimiter
+	// targetHealth caches S3 reachability for the Overview.
+	targetHealth targetChecks
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -102,6 +106,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
 	m.HandleFunc("GET /api/overview", s.authed(s.overview))
+	m.HandleFunc("GET /api/attention", s.authed(s.attention))
+	m.HandleFunc("GET /api/changelog", s.authed(s.getChangelog))
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
 	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))

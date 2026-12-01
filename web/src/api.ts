@@ -137,3 +137,4 @@ export interface LibraryWhere { nodes: string[]; where: Record<string, Placement
 export interface SharePlan { node: string; storage: string; shared: boolean; names: string[]; covers: string[]; runId?: string; error?: string }
 export interface ShareResult { nodes: string[]; plan: SharePlan[]; skipped: { name: string; node?: string; why: string }[] }
 export interface Dupe { volid: string; kind: string; name: string; size: number; shared: string; used?: string; error?: string; done: boolean }
+export interface AttentionItem { id: string; level: 'err' | 'warn'; title: string; detail?: string; link?: string }
