@@ -4,7 +4,7 @@ A suggested plan, not a promise. It is ordered by what makes Pylon safer to
 rely on first, then what makes it more useful. Sizes are rough: **S** is a day
 or two, **M** about a week, **L** several weeks.
 
-Pylon is at v0.6.0. When it was at v0.3.0, the first real-node run turned up four bugs in a single
+Pylon is at v0.7.0. When it was at v0.3.0, the first real-node run turned up four bugs in a single
 evening: `local` storage without backup content, unprivileged container
 permissions, Proxmox's Token ID format, and a token without permissions. All
 were things the simulated cluster couldn't catch, which shapes the first
