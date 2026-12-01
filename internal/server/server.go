@@ -94,6 +94,7 @@ type authKey struct{}
 
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /health", s.health)
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("GET /api/login-info", s.loginInfo)

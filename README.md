@@ -53,6 +53,10 @@ aws s3 cp s3://bucket/prefix/pve1/qemu/101/vzdump-qemu-101-….vma.zst.age - | a
 qmrestore /var/lib/vz/dump/vzdump-qemu-101-….vma.zst 101
 ```
 
+## Monitoring
+
+`GET /health` needs no sign-in, for uptime monitors (Uptime Kuma, Healthchecks, a load balancer). It answers `200` with `{"status":"ok","version":…}` when Pylon can write its data directory and reach the Proxmox API, and `503` with `"degraded"` and the failed check otherwise.
+
 ## Try it without a cluster
 
 ```bash
