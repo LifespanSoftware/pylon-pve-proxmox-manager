@@ -18,6 +18,23 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Added
 
+- **Claude connector** (System → Claude connector): connect Claude (or any
+  MCP client) to Pylon at `https://<your Pylon>/mcp`. Off until an admin turns
+  it on; Claude signs in with OAuth (PKCE), and a Pylon admin approves each
+  connection on a consent page. Connected clients are listed with when they
+  were last used, and **Disconnect** ends one at once.
+  - Claude can read: status and what needs attention, recent errors and
+    their logs, the activity log, backups, scheduled jobs, runs and targets.
+    Never secrets or keys.
+  - With **Let Claude suggest and request changes** on, Claude can ask to run
+    or pause a job, check backups or take a host config copy. Nothing
+    changes until an admin approves it on the connector page; it then runs
+    with that admin's Proxmox rights. Backup runs can be allowed to start at
+    once. Claude can also leave suggestions for the roadmap.
+  - Every connection, request, approval and suggestion is in the audit log
+    as "claude (via <admin>)".
+- The sidebar menu scrolls on short windows, so the account and theme
+  buttons stay visible.
 - **Needs attention** at the top of the Overview: failed, partial or overdue
   backup jobs, failed backup checks, S3 targets that can't be reached
   (checked every 10 minutes), a failed host config copy or restore, offline

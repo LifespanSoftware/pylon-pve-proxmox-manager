@@ -92,6 +92,8 @@ h3 { font-size: 14px; }
 .nav-item:hover { background: var(--sidebar-active); color: #e6e8f0; }
 .nav-item.active { background: var(--sidebar-active); color: #fff; box-shadow: inset 2px 0 0 #7676ff; }
 .nav-item .count { margin-left: auto; font-size: 11px; background: #23283d; color: #c9cde0; padding: 1px 7px; border-radius: 99px; }
+/* The menu scrolls on short windows; the theme switch and user stay put. */
+.nav-scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin: 0 -6px; padding: 0 6px; scrollbar-width: thin; scrollbar-color: #2a3047 transparent; }
 .sidebar-foot { margin-top: auto; border-top: 1px solid #1b2033; padding-top: 12px; display: flex; flex-direction: column; gap: 4px; }
 .user-chip { display: flex; align-items: center; gap: 10px; padding: 8px 10px; color: #dfe2ec; }
 .avatar { width: 28px; height: 28px; border-radius: 50%; background: #2a3050; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: #fff; }
@@ -297,6 +299,7 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
   .tabs { overflow-x: auto; }
   .brand { padding: 4px 10px; width: 100%; }
   .nav-item { width: auto; }
+  .nav-scroll { display: contents; }
   .sidebar-foot { margin: 0; border: 0; padding: 0; flex-direction: row; }
   .content, .topbar { padding-left: 16px; padding-right: 16px; }
   .g2, .g4, .form-grid { grid-template-columns: 1fr; }

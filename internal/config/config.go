@@ -117,6 +117,9 @@ type Config struct {
 	Cleanup Cleanup `json:"cleanup"`
 	// HostBackup copies each node's own configuration to S3.
 	HostBackup HostBackup `json:"hostBackup"`
+	// Connector lets Claude (or another MCP client) read Pylon and ask for
+	// changes, over /mcp with OAuth.
+	Connector Connector `json:"connector"`
 	// SessionSecret signs session cookies.
 	SessionSecret string `json:"sessionSecret"`
 }
@@ -162,6 +165,19 @@ type HostBackup struct {
 	EncryptPassphrase string `json:"encryptPassphrase,omitempty"`
 	// ExtraPaths are more files or folders to include, absolute paths.
 	ExtraPaths []string `json:"extraPaths,omitempty"`
+}
+
+// Connector settings. Everything is off until an admin turns it on.
+type Connector struct {
+	// Enabled allows MCP clients to connect (each still needs an admin's
+	// approval when it signs in).
+	Enabled bool `json:"enabled"`
+	// AllowRequests lets Claude suggest improvements and ask for changes;
+	// a change waits until an admin approves it in Pylon.
+	AllowRequests bool `json:"allowRequests"`
+	// RunJobsNow lets a requested backup run start at once, without waiting
+	// for approval (it's still in the audit log).
+	RunJobsNow bool `json:"runJobsNow"`
 }
 
 // DefaultCleanup is what a new install (or one from before cleanup) starts with.

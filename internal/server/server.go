@@ -56,6 +56,7 @@ type Server struct {
 	cleanups  cleanupState
 	transfers transferStore
 	limits    *loginLimiter
+	connector *connectorStore
 	// targetHealth caches S3 reachability for the Overview.
 	targetHealth targetChecks
 
@@ -74,6 +75,7 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 	}
 	s.Audit = openAudit(s.DataDir)
 	s.limits = openLimiter(s.DataDir)
+	s.connector = openConnector(s.DataDir)
 	s.loadSessions()
 	target, _ := url.Parse(client.Base)
 	s.proxy = &httputil.ReverseProxy{
@@ -99,6 +101,21 @@ type authKey struct{}
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /health", s.health)
+	// Claude connector: OAuth and MCP (their own auth, no session cookie).
+	m.HandleFunc("GET /.well-known/oauth-protected-resource", s.protectedResource)
+	m.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.protectedResource)
+	m.HandleFunc("GET /.well-known/oauth-authorization-server", s.authServerMeta)
+	m.HandleFunc("POST /oauth/register", s.register)
+	m.HandleFunc("GET /oauth/authorize", s.authorize)
+	m.HandleFunc("POST /oauth/token", s.token)
+	m.HandleFunc("/mcp", s.mcp)
+	m.HandleFunc("GET /api/oauth/consent/{id}", s.authed(s.consentInfo))
+	m.HandleFunc("POST /api/oauth/decide", s.authed(s.decideConsent))
+	m.HandleFunc("GET /api/connector", s.need("configure", s.getConnector))
+	m.HandleFunc("PUT /api/connector", s.need("configure", s.putConnector))
+	m.HandleFunc("DELETE /api/connector/clients/{id}", s.need("configure", s.disconnectClient))
+	m.HandleFunc("POST /api/connector/requests/{id}/{decision}", s.need("configure", s.decideRequest))
+	m.HandleFunc("PUT /api/connector/suggestions/{id}", s.need("configure", s.setSuggestion))
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("GET /api/login-info", s.loginInfo)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/s3store"
 	"github.com/pylon-ve/pylon/internal/updates"
 )
@@ -75,7 +76,12 @@ func (s *Server) targetReachable(ctx context.Context, id string) string {
 
 // attention serves GET /api/attention.
 func (s *Server) attention(w http.ResponseWriter, r *http.Request, ss *session) {
-	ctx := r.Context()
+	writeJSON(w, http.StatusOK, s.attentionItems(r.Context(), s.sessionAuth(ss)))
+}
+
+// attentionItems lists what needs someone to act; auth reads nodes and
+// storage from Proxmox (with its rights).
+func (s *Server) attentionItems(ctx context.Context, auth pve.Auth) []attentionItem {
 	cfg := s.Cfg.Get()
 	runs := s.Run.Runs() // newest first
 	now := time.Now()
@@ -179,7 +185,7 @@ func (s *Server) attention(w http.ResponseWriter, r *http.Request, ss *session) 
 	}
 
 	// Nodes, agents and storage, as this person's Proxmox rights show them.
-	if res, err := s.PVE.Resources(ctx, s.sessionAuth(ss), ""); err == nil {
+	if res, err := s.PVE.Resources(ctx, auth, ""); err == nil {
 		for _, n := range res {
 			switch {
 			case n.Type == "node" && n.Status != "online":
@@ -216,7 +222,7 @@ func (s *Server) attention(w http.ResponseWriter, r *http.Request, ss *session) 
 	}
 
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Level == "err" && out[j].Level != "err" })
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func firstGuestError(run *backup.Run) string {
