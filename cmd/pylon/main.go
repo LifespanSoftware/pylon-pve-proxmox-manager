@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/pylon-ve/pylon"
 	"github.com/pylon-ve/pylon/internal/agent"
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/cleanup"
@@ -82,6 +83,7 @@ func main() {
 	srv.Demo = srvDemo
 	srv.Hub = hub
 	srv.Updates = updates.NewChecker()
+	srv.Changelog = pylon.Changelog
 	if !*demoMode {
 		srv.Systemd = updates.NewSystemd()
 	}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Disc3, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -17,6 +17,7 @@ import Cleanup from './pages/Cleanup'
 import NetworkPage from './pages/Network'
 import Library from './pages/Library'
 import HostConfig from './pages/HostConfig'
+import Changelog from './pages/Changelog'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -84,10 +85,11 @@ const NAV = [
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
   { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure' },
   { id: 'updates', label: 'Updates', icon: CircleArrowUp },
+  { id: 'changelog', label: 'Changelog', icon: History },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -118,7 +120,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
   const guestCount = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).length
   const page = route[0]
   const current = route.join('/')
-  useEffect(() => { if (page === 'updates' && justUpdated.show) justUpdated.dismiss() }, [page, justUpdated.show])
+  useEffect(() => { if ((page === 'updates' || page === 'changelog') && justUpdated.show) justUpdated.dismiss() }, [page, justUpdated.show])
 
   const isActive = (id: string) => {
     if (id === 'backups') return page === 'backups' && (!route[1] || route[1] === 'jobs' || route[1] === 'targets')
@@ -137,6 +139,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'settings': body = <Settings />; break
     case 'nodes': body = <Nodes />; break
     case 'updates': body = <Updates />; break
+    case 'changelog': body = <Changelog />; break
     case 'cleanup': body = me.rights.configure ? <Cleanup /> : <Dashboard go={go} />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
@@ -193,10 +196,10 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             {res.error && <span className="badge err">Proxmox unreachable</span>}
             {(() => { const n = resources.filter((r) => r.type === 'node' && r.status === 'online').length; return <span className="badge"><span className="dot ok" />{n} node{n === 1 ? '' : 's'} online</span> })()}
           </header>
-          {justUpdated.show && page !== 'updates' && (
+          {justUpdated.show && page !== 'updates' && page !== 'changelog' && (
             <div className="callout info" style={{ margin: '12px 24px 0', alignItems: 'center' }}>
               <PartyPopper size={17} color="var(--info)" />
-              <div style={{ flex: 1 }}>Pylon was updated to <b>{me.version}</b>{justUpdated.from ? <> (from {justUpdated.from})</> : null}. <a href="#/updates" onClick={justUpdated.dismiss}>See what's new</a></div>
+              <div style={{ flex: 1 }}>Pylon was updated to <b>{me.version}</b>{justUpdated.from ? <> (from {justUpdated.from})</> : null}. <a href="#/changelog" onClick={justUpdated.dismiss}>See what's new</a></div>
               <button className="btn ghost icon sm" aria-label="Dismiss" onClick={justUpdated.dismiss}><X size={15} /></button>
             </div>
           )}
