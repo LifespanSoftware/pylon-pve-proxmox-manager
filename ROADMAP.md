@@ -105,7 +105,7 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
   folder and to an SMB share as well as S3, each with a Test button, and the
   same retention and restore as S3 targets. Copy Knowledge Bank or Marquee
   (`src/backup.js`).
-- **Claude connector (M–L):** a `/mcp` endpoint with OAuth sign-in (Pylon
+- ~~**Claude connector (M–L)**~~: done (unreleased), with OAuth 2.1 (dynamic registration, PKCE, rotating refresh tokens), an admin consent page, read tools, approval-gated `request_*` tools and suggestions. Not yet: error tools beyond failed runs and audit entries (they grow with the error log below), and a read-only API key for the Knowledge Bank. Was: a `/mcp` endpoint with OAuth sign-in (Pylon
   admins only), a list of connected clients and Disconnect. Standard read
   tools `app_status`, `recent_errors`, `error_details`, `activity_log`,
   `backups` and `scheduled_jobs`, plus Pylon's own (jobs, runs, targets). A

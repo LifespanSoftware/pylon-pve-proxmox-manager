@@ -25,7 +25,8 @@ const LABELS: Record<string, string> = {
   'run.cancel': 'Cancelled run', 'history.delete': 'Deleted history entry', 'history.delete-failed': 'Deleted failed runs', 'cleanup.run': 'Cleaned up host', 'cleanup.settings': 'Changed host cleanup',
   'library.upload': 'Uploaded to library', 'library.download': 'Sent library file to node', 'library.delete': 'Deleted library file', 'library.dedupe': 'Removed local duplicates',
   'hostconfig.settings': 'Changed host config backup', 'hostconfig.run': 'Backed up host config', 'hostconfig.download': 'Downloaded host config', 'hostconfig.delete': 'Deleted host config copy',
-  'key.generate': 'Generated key pair', 'settings.access': 'Changed sign-in settings',
+  'key.generate': 'Generated key pair',
+  'connector.connect': 'Connected Claude', 'connector.disconnect': 'Disconnected Claude', 'connector.settings': 'Changed Claude connector', 'connector.request': 'Claude asked for a change', 'connector.apply': 'Carried out Claude\'s request', 'connector.reject': 'Rejected Claude\'s request', 'connector.suggest': 'Claude suggested', 'settings.access': 'Changed sign-in settings',
   'agent.code': 'Made pairing code', 'agent.pair': 'Paired agent', 'agent.remove': 'Removed agent',
   'user.create': 'Added user', 'user.update': 'Edited user', 'user.delete': 'Removed user', 'user.password': 'Set password',
 }

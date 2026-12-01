@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, Bot, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -18,6 +18,8 @@ import NetworkPage from './pages/Network'
 import Library from './pages/Library'
 import HostConfig from './pages/HostConfig'
 import Changelog from './pages/Changelog'
+import Connector from './pages/Connector'
+import Connect from './pages/Connect'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -84,12 +86,13 @@ const NAV = [
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
   { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure' },
+  { id: 'connector', label: 'Claude connector', icon: Bot, right: 'configure' },
   { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   { id: 'changelog', label: 'Changelog', icon: History },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog', connector: 'Claude connector', connect: 'Connect Claude' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -140,6 +143,8 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'nodes': body = <Nodes />; break
     case 'updates': body = <Updates />; break
     case 'changelog': body = <Changelog />; break
+    case 'connector': body = me.rights.configure ? <Connector /> : <Dashboard go={go} />; break
+    case 'connect': body = <Connect id={route[1] || ''} />; break
     case 'cleanup': body = me.rights.configure ? <Cleanup /> : <Dashboard go={go} />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
@@ -154,6 +159,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             <div className="brand-mark"><Zap size={17} color="#fff" /></div>
             <div>Pylon<small>for Proxmox VE</small></div>
           </div>
+          <div className="nav-scroll">
           {NAV.filter((n) => !('right' in n) || me.rights[n.right]).map((n, i) =>
             'section' in n ? (
               <div className="nav-section" key={i}>{n.section}</div>
@@ -165,6 +171,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
               </button>
             ),
           )}
+          </div>
           <div className="sidebar-foot">
             <button className="nav-item" onClick={toggleTheme}>{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}{theme === 'dark' ? 'Light mode' : 'Dark mode'}</button>
             <div className="user-chip">

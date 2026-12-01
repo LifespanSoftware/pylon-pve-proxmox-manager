@@ -53,6 +53,16 @@ aws s3 cp s3://bucket/prefix/pve1/qemu/101/vzdump-qemu-101-….vma.zst.age - | a
 qmrestore /var/lib/vz/dump/vzdump-qemu-101-….vma.zst 101
 ```
 
+## Claude connector
+
+Pylon can be added to Claude as a custom connector, so you can ask Claude how your backups are doing, why a run failed, or to run a job.
+
+1. In Pylon, open **System → Claude connector**, tick **Allow Claude to connect** and copy the address (`https://<your Pylon>/mcp`). Claude must be able to reach it over https, e.g. through a Cloudflare Tunnel.
+2. In Claude: **Settings → Connectors → Add custom connector**, paste the address.
+3. Claude opens Pylon; sign in with an admin account (Sys.Modify) and click **Allow**.
+
+Claude can read status, errors, logs, backups, jobs, runs and targets, never secrets. To let it ask for changes, tick **Let Claude suggest and request changes**: requests wait on the connector page until an admin approves them. Disconnect a client there at any time.
+
 ## Monitoring
 
 `GET /health` needs no sign-in, for uptime monitors (Uptime Kuma, Healthchecks, a load balancer). It answers `200` with `{"status":"ok","version":…}` when Pylon can write its data directory and reach the Proxmox API, and `503` with `"degraded"` and the failed check otherwise.
