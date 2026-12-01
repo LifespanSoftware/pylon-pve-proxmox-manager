@@ -9,6 +9,39 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- Secrets in `/var/lib/pylon/config.json` are now encrypted with a key in
+  `/var/lib/pylon/secret.key`, created and applied on the first start. Keep
+  the two files together if you move or restore Pylon by hand: the config
+  can't be read without its key. Host config copies include both.
+
+### Added
+
+- **Needs attention** at the top of the Overview: failed, partial or overdue
+  backup jobs, failed backup checks, S3 targets that can't be reached
+  (checked every 10 minutes), a failed host config copy or restore, offline
+  nodes and agents, storage over 90% full, scheduled work without an API
+  token, and an update that didn't work. Each item links to where it's
+  fixed; "Nothing needs attention" when all is well.
+- **Changelog** page (System → Changelog): what changed in each version,
+  built into Pylon so it matches the running version and works offline. The
+  "Pylon was updated" banner opens it.
+- **`/health`** for uptime monitors, without a sign-in: `200` and `ok` with
+  the version, or `503` and `degraded` with the failed check (data directory
+  not writable, Proxmox API unreachable).
+
+### Security
+
+- **Sign-in limits:** ten failed sign-ins for an account, or twenty from one
+  address, within 15 minutes block further tries for 15 minutes, with a clear
+  message; Proxmox isn't asked meanwhile, and the limits survive restarts.
+  Behind a Cloudflare Tunnel or reverse proxy on the node or local network,
+  the visitor's real address is used, here and in the audit log.
+- **Secrets encrypted at rest:** S3 secret keys, the API token, job and host
+  copy passphrases and the session secret are stored with AES-256-GCM, each
+  bound to its field. Forms never show a saved secret again.
+
 ## [0.6.0] - 2026-11-30
 
 ### Before you upgrade
