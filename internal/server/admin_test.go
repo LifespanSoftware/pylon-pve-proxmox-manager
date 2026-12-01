@@ -26,6 +26,7 @@ type testEnv struct {
 	handler http.Handler
 	host    string            // Host header for requests; an IP unless a test changes it
 	headers map[string]string // extra request headers
+	remote  string            // RemoteAddr, if not httptest's default
 }
 
 func newEnv(t *testing.T) *testEnv {
@@ -59,6 +60,9 @@ func (e *testEnv) do(method, path, cookie string, body any) *httptest.ResponseRe
 	r.Header.Set("X-Pylon", "1")
 	r.Header.Set("Content-Type", "application/json")
 	r.Host = e.host
+	if e.remote != "" {
+		r.RemoteAddr = e.remote
+	}
 	for k, v := range e.headers {
 		r.Header.Set(k, v)
 	}

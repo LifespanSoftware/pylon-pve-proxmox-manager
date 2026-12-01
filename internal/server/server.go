@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -52,6 +53,7 @@ type Server struct {
 	Cleaner   *cleanup.Cleaner
 	cleanups  cleanupState
 	transfers transferStore
+	limits    *loginLimiter
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -67,6 +69,7 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 		s.DataDir = run.DataDir
 	}
 	s.Audit = openAudit(s.DataDir)
+	s.limits = openLimiter(s.DataDir)
 	s.loadSessions()
 	target, _ := url.Parse(client.Base)
 	s.proxy = &httputil.ReverseProxy{
@@ -326,17 +329,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": rootBlockedMsg, "rootBlocked": true})
 		return
 	}
+	addr := clientIP(r)
+	if who, wait := s.limits.blocked(user, addr); who != "" {
+		s.audit(r, user, "login", "", "", errors.New("refused: too many failed sign-ins for "+who))
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": limitMessage(who, wait)})
+		return
+	}
 	a, err := s.PVE.Login(r.Context(), user, in.Password, in.OTP)
 	if errors.Is(err, pve.ErrNeedTFA) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "two-factor code required", "needOTP": true})
 		return
 	}
 	if err != nil {
-		log.Printf("login failed for %s from %s", user, r.RemoteAddr)
+		log.Printf("login failed for %s from %s", user, addr)
+		s.limits.failed(user, addr)
 		s.audit(r, user, "login", "", "", errors.New("login failed"))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login failed"})
 		return
 	}
+	s.limits.succeeded(user)
 	rights := s.lookupRights(r.Context(), a)
 
 	cookie := config.NewID(32)
