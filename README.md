@@ -103,7 +103,7 @@ You can publish Pylon on a domain such as `pylon.example.com` through a Cloudfla
 
 Users added in Pylon are ordinary Proxmox accounts in the `pve` realm with one role on `/`: **Administrator** (Proxmox's own role), **Operator** (a `PylonOperator` role Pylon creates: back up, restore, start and stop guests, read the audit log) or **Read-only** (Proxmox's `PVEAuditor`). Changes are made with your own Proxmox login, so Proxmox checks you're allowed to make them. Disabling or removing someone, or changing their role or password, signs them out of Pylon straight away.
 
-Config lives in `/var/lib/pylon/config.json` (mode 0600; it holds S3 secrets) and run history in `/var/lib/pylon/runs.json`.
+Config lives in `/var/lib/pylon/config.json` (mode 0600) and run history in `/var/lib/pylon/runs.json`. Secrets in the config (S3 secret keys, the API token, encryption passphrases) are encrypted with AES-256-GCM under a key in `/var/lib/pylon/secret.key` (0600): keep the two files together when you move or restore Pylon, since the config can't be read without its key. Host config copies include both.
 
 ### Automatic updates
 

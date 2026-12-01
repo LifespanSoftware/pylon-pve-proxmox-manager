@@ -218,7 +218,7 @@ func TestHostConfigBackup(t *testing.T) {
 	}
 	for _, want := range []string{"etc/pve/storage.cfg", "etc/pve/priv/authkey.key", "etc/network/interfaces", "etc/hosts",
 		"etc/ssh/ssh_host_ed25519_key", "root/.ssh/authorized_keys", "opt/scripts/backup-db.sh", "pylon/RESTORE.md", "pylon/info.json",
-		"var/lib/pylon/config.json"} {
+		"var/lib/pylon/config.json", "var/lib/pylon/secret.key"} {
 		if got[want] == nil {
 			t.Errorf("%s missing from the copy", want)
 		}

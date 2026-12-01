@@ -178,6 +178,7 @@ type Store struct {
 	mu   sync.RWMutex
 	path string
 	cfg  Config
+	key  []byte // encrypts secrets in the file (see secrets.go)
 }
 
 func Defaults() Config {
@@ -212,6 +213,18 @@ func Open(path string) (*Store, error) {
 		if err := json.Unmarshal(b, &s.cfg); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
+	}
+	key, err := loadOrCreateKey(filepath.Dir(path))
+	if err != nil {
+		return nil, fmt.Errorf("secret key: %w", err)
+	}
+	s.key = key
+	if err := secretFields(&s.cfg, func(field string, v *string) error {
+		p, err := unseal(key, field, *v)
+		*v = p
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if s.cfg.SessionSecret == "" {
 		s.cfg.SessionSecret = NewID(32)
@@ -250,7 +263,15 @@ func (s *Store) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o711); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	onDisk := clone(s.cfg)
+	if err := secretFields(&onDisk, func(field string, v *string) error {
+		sealed, err := seal(s.key, field, *v)
+		*v = sealed
+		return err
+	}); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(onDisk, "", "  ")
 	if err != nil {
 		return err
 	}
