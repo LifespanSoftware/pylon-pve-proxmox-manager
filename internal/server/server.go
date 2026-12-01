@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -48,10 +49,15 @@ type Server struct {
 	// Either may be nil (tests, development).
 	Updates *updates.Checker
 	Systemd *updates.Systemd
+	// Changelog is CHANGELOG.md, embedded at build time.
+	Changelog string
 	// Cleaner removes old logs and local backups on this node (nil: off).
 	Cleaner   *cleanup.Cleaner
 	cleanups  cleanupState
 	transfers transferStore
+	limits    *loginLimiter
+	// targetHealth caches S3 reachability for the Overview.
+	targetHealth targetChecks
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -67,6 +73,7 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 		s.DataDir = run.DataDir
 	}
 	s.Audit = openAudit(s.DataDir)
+	s.limits = openLimiter(s.DataDir)
 	s.loadSessions()
 	target, _ := url.Parse(client.Base)
 	s.proxy = &httputil.ReverseProxy{
@@ -91,6 +98,7 @@ type authKey struct{}
 
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	m.HandleFunc("GET /health", s.health)
 	m.HandleFunc("POST /api/login", s.login)
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("GET /api/login-info", s.loginInfo)
@@ -98,6 +106,8 @@ func (s *Server) Handler() http.Handler {
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
 	m.HandleFunc("GET /api/overview", s.authed(s.overview))
+	m.HandleFunc("GET /api/attention", s.authed(s.attention))
+	m.HandleFunc("GET /api/changelog", s.authed(s.getChangelog))
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
 	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
@@ -326,17 +336,26 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"error": rootBlockedMsg, "rootBlocked": true})
 		return
 	}
+	addr := clientIP(r)
+	if who, wait := s.limits.blocked(user, addr); who != "" {
+		s.audit(r, user, "login", "", "", errors.New("refused: too many failed sign-ins for "+who))
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": limitMessage(who, wait)})
+		return
+	}
 	a, err := s.PVE.Login(r.Context(), user, in.Password, in.OTP)
 	if errors.Is(err, pve.ErrNeedTFA) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "two-factor code required", "needOTP": true})
 		return
 	}
 	if err != nil {
-		log.Printf("login failed for %s from %s", user, r.RemoteAddr)
+		log.Printf("login failed for %s from %s", user, addr)
+		s.limits.failed(user, addr)
 		s.audit(r, user, "login", "", "", errors.New("login failed"))
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "login failed"})
 		return
 	}
+	s.limits.succeeded(user)
 	rights := s.lookupRights(r.Context(), a)
 
 	cookie := config.NewID(32)

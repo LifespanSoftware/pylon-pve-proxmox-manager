@@ -107,12 +107,18 @@ func (x *LocalExecutor) HostConfig(ctx context.Context, spec HostSpec, ev Events
 				return
 			}
 		}
-		// Pylon's own settings (S3 targets, jobs, keys), from its real data dir.
+		// Pylon's own settings (S3 targets, jobs) from its real data dir, and
+		// the key their secrets are encrypted with (safe here: the whole
+		// copy is age-encrypted, and the settings are useless without it).
 		if x.DataDir != "" {
-			if b, err := os.ReadFile(filepath.Join(x.DataDir, "config.json")); err == nil {
-				name := strings.TrimPrefix(filepath.ToSlash(filepath.Join(x.DataDir, "config.json")), "/")
+			for _, f := range []string{"config.json", config.KeyFile} {
+				b, err := os.ReadFile(filepath.Join(x.DataDir, f))
+				if err != nil {
+					continue
+				}
+				name := strings.TrimPrefix(filepath.ToSlash(filepath.Join(x.DataDir, f)), "/")
 				if root != "/" {
-					name = "var/lib/pylon/config.json"
+					name = "var/lib/pylon/" + f
 				}
 				if err := w.file(name, b, 0o600, start); err != nil {
 					pw.CloseWithError(err)
@@ -306,6 +312,8 @@ those from their S3 backups after the node is back.
    pylon/pvs.txt, import ZFS pools (zpool import) or reattach volume groups,
    and compare etc/fstab.
 
-7. Install Pylon (its settings are in var/lib/pylon/config.json here, with
-   your S3 keys), then restore guests from S3.
+7. Install Pylon, stop it (systemctl stop pylon), copy back
+   var/lib/pylon/config.json and var/lib/pylon/secret.key (its settings, with
+   your S3 keys encrypted by that key; keep both files 0600), start it, then
+   restore guests from S3.
 `

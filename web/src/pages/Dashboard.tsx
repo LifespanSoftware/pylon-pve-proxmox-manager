@@ -1,5 +1,5 @@
-import { Activity, AlertTriangle, CheckCircle2, CloudUpload, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
-import { api, Overview, pve, Resource, Task } from '../api'
+import { Activity, AlertTriangle, CheckCircle2, ChevronRight, CircleAlert, CloudUpload, Cpu, HardDrive, MemoryStick, Server } from 'lucide-react'
+import { api, AttentionItem, Overview, pve, Resource, Task } from '../api'
 import { useResources } from '../App'
 import { AreaChart, ago, bytes, Callout, Card, duration, GuestIcon, Meter, pct, Ring, RunBadge, Stat, until, usePoll } from '../ui'
 
@@ -28,6 +28,8 @@ export default function Dashboard({ go }: { go: (to: string) => void }) {
           <p>{nodes.length} nodes · {guests.length} guests · {running.length} running</p>
         </div>
       </div>
+
+      <NeedsAttention go={go} />
 
       <div className="grid g4">
         <Stat label="CPU" icon={<Cpu size={16} />} value={<>{pct(cpu, cpuMax).toFixed(0)}<small>%</small></>} sub={`${cpu.toFixed(1)} of ${cpuMax} cores busy`} />
@@ -170,4 +172,31 @@ function dedupeStorage(list: Resource[]): Resource[] {
     seen.add(k)
     return true
   })
+}
+
+/** What needs someone to act, first on the page; a quiet line when nothing does. */
+function NeedsAttention({ go }: { go: (to: string) => void }) {
+  const list = usePoll(() => api<AttentionItem[]>('/api/attention'), 30000)
+  if (!list.data) return null
+  if (list.data.length === 0) {
+    return <div className="row small" style={{ color: 'var(--ok)', marginTop: -6 }}><CheckCircle2 size={15} />Nothing needs attention</div>
+  }
+  const errs = list.data.filter((i) => i.level === 'err').length
+  return (
+    <Card flush title={<span className="row" style={{ gap: 8 }}>Needs attention <span className={`badge ${errs ? 'err' : 'warn'}`}>{list.data.length}</span></span>}
+      icon={<AlertTriangle size={16} color={errs ? 'var(--err)' : 'var(--warn)'} />}>
+      <div className="attention">
+        {list.data.map((it) => (
+          <button key={it.id} className="attention-item" onClick={() => it.link && go(it.link)} disabled={!it.link}>
+            {it.level === 'err' ? <CircleAlert size={16} color="var(--err)" /> : <AlertTriangle size={16} color="var(--warn)" />}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>{it.title}</div>
+              {it.detail && <div className="small muted" style={{ overflowWrap: 'anywhere' }}>{it.detail}</div>}
+            </div>
+            {it.link && <ChevronRight size={15} className="muted" />}
+          </button>
+        ))}
+      </div>
+    </Card>
+  )
 }

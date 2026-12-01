@@ -1,5 +1,5 @@
 import { ReactNode, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleArrowUp, Clock, ExternalLink, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleArrowUp, Clock, ExternalLink, History, RefreshCw } from 'lucide-react'
 import { api, UpdateStatus } from '../api'
 import { useMe } from '../App'
 import { ago, Callout, Card, dateTime, Spinner, until, usePoll, useToast } from '../ui'
@@ -65,7 +65,7 @@ export default function Updates() {
     <div className="stack" style={{ maxWidth: 900 }}>
       <div className="page-head">
         <div><h1>Updates</h1><p>Pylon {s.current} on {me.node}</p></div>
-        <button className="btn" onClick={() => setRefresh((n) => n + 1)}><RefreshCw size={15} />Check now</button>
+        <div className="row"><a className="btn" href="#/changelog"><History size={15} />Changelog</a><button className="btn" onClick={() => setRefresh((n) => n + 1)}><RefreshCw size={15} />Check now</button></div>
       </div>
 
       {!s.release && <Callout tone="info">This is a development build ({s.current}), so it isn't compared with releases or updated automatically.</Callout>}

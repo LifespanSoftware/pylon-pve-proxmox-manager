@@ -124,7 +124,7 @@ func remoteIP(r *http.Request) string {
 
 // audit records one action. err is the action's outcome (nil = it worked).
 func (s *Server) audit(r *http.Request, user, action, object, detail string, err error) {
-	e := AuditEntry{Time: time.Now().UTC(), User: user, Action: action, Object: object, Detail: detail, OK: err == nil, Remote: remoteIP(r)}
+	e := AuditEntry{Time: time.Now().UTC(), User: user, Action: action, Object: object, Detail: detail, OK: err == nil, Remote: clientIP(r)}
 	if err != nil {
 		e.Error = err.Error()
 	}

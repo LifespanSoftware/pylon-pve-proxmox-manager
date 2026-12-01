@@ -4,7 +4,7 @@ A suggested plan, not a promise. It is ordered by what makes Pylon safer to
 rely on first, then what makes it more useful. Sizes are rough: **S** is a day
 or two, **M** about a week, **L** several weeks.
 
-Pylon is at v0.3.0. The first real-node run turned up four bugs in a single
+Pylon is at v0.6.0. When it was at v0.3.0, the first real-node run turned up four bugs in a single
 evening: `local` storage without backup content, unprivileged container
 permissions, Proxmox's Token ID format, and a token without permissions. All
 were things the simulated cluster couldn't catch, which shapes the first
@@ -77,11 +77,11 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
 ### Core
 
-- **Login rate limit (S):** limit failed logins per IP and per account, kept
+- ~~**Login rate limit (S)**~~: done (unreleased). Was: limit failed logins per IP and per account, kept
   across restarts, with a clear "too many attempts" message. Today
   `/api/login` passes every attempt straight to PVE. Copy Mileage Tracker
   (`server/src/ratelimit.js`).
-- **Encrypted secrets (S):** store the S3 secret keys and the PVE API token
+- ~~**Encrypted secrets (S)**~~: done (unreleased). Was: store the S3 secret keys and the PVE API token
   encrypted (AES-256-GCM) instead of in the plain 0600 config file, and never
   show them again once saved. Copy Knowledge Bank (`src/settings.ts`) or
   LoopyKin (`server/utils/secret-box.ts`).
@@ -89,10 +89,10 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
   field-by-field changes, is searchable and exportable to CSV, and keeps the
   last 5,000 entries. Still to do: record Claude's changes once the Claude
   connector below exists.
-- **`/health` endpoint (S):** no login needed; returns `ok` and the version,
+- ~~**`/health` endpoint (S)**~~: done (unreleased). Was: no login needed; returns `ok` and the version,
   and checks the data directory and the PVE API. Copy DueBright
   (`server/routes/api/health.get.ts`).
-- **"Needs attention" on the dashboard (S):** start the Overview with what
+- ~~**"Needs attention" on the dashboard (S)**~~: done (unreleased). Was: start the Overview with what
   needs action (failed or overdue jobs, unreachable targets, a token that
   can't see guests, low disk), then version, uptime and disk. Copy Knowledge
   Bank or LoopyKin.
@@ -117,7 +117,7 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
   is waiting for, to show Pylon's backup health on its Proxmox page. Copy
   Mileage Tracker (`server/src/connector.js`, `server/src/changes.js`) and
   DueBright (`server/utils/mcp.ts`).
-- **In-app changelog (S):** the version is shown today; add a changelog page
+- ~~**In-app changelog (S)**~~: done (unreleased). Was: the version is shown today; add a changelog page
   read from `CHANGELOG.md`, the same source as the version. Copy LoopyKin or
   CMS (`src/pages/VersionHistory.tsx`).
 - **Daily checklist (M):** each release section in `CHANGELOG.md` ends with
