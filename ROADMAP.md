@@ -70,56 +70,33 @@ clear message.
 
 To match the other apps' admin areas. What good looks like, and which app to copy from: [ADMIN_STANDARD.md](https://github.com/LifespanSoftware/knowledge-bank/blob/main/ADMIN_STANDARD.md).
 
-Users and their rights come from Proxmox. Pylon's Users page (unreleased)
+Users and their rights come from Proxmox. Pylon's Users page (0.4.0)
 creates, disables and removes Proxmox accounts and resets their passwords, so
 it covers the standard's users page, block and password reset; invites don't
 apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
 ### Core
 
-- ~~**Login rate limit (S)**~~: done (unreleased). Was: limit failed logins per IP and per account, kept
-  across restarts, with a clear "too many attempts" message. Today
-  `/api/login` passes every attempt straight to PVE. Copy Mileage Tracker
-  (`server/src/ratelimit.js`).
-- ~~**Encrypted secrets (S)**~~: done (unreleased). Was: store the S3 secret keys and the PVE API token
-  encrypted (AES-256-GCM) instead of in the plain 0600 config file, and never
-  show them again once saved. Copy Knowledge Bank (`src/settings.ts`) or
-  LoopyKin (`server/utils/secret-box.ts`).
-- ~~**Audit log**~~: done (unreleased): records failed logins and
-  field-by-field changes, is searchable and exportable to CSV, and keeps the
-  last 5,000 entries. Still to do: record Claude's changes once the Claude
-  connector below exists.
-- ~~**`/health` endpoint (S)**~~: done (unreleased). Was: no login needed; returns `ok` and the version,
-  and checks the data directory and the PVE API. Copy DueBright
-  (`server/routes/api/health.get.ts`).
-- ~~**"Needs attention" on the dashboard (S)**~~: done (unreleased). Was: start the Overview with what
-  needs action (failed or overdue jobs, unreachable targets, a token that
-  can't see guests, low disk), then version, uptime and disk. Copy Knowledge
-  Bank or LoopyKin.
 - **Error log with Resolve (M):** server and browser errors grouped by
   fingerprint, with a count, first and last seen, and the stack. Resolve marks
-  one fixed and it reopens by itself if it happens again. Copy GameHubbie
+  one fixed and it reopens by itself if it happens again. The connector's
+  `recent_errors` and `error_details` then read this log (today they only see
+  failed runs and audit entries). Copy GameHubbie
   (`src/components/AdminErrorLog.tsx`) and Mileage Tracker
   (`server/src/errors.js`).
 - **Local folder and SMB share targets (M):** back up to a local or mounted
   folder and to an SMB share as well as S3, each with a Test button, and the
   same retention and restore as S3 targets. Copy Knowledge Bank or Marquee
   (`src/backup.js`).
-- ~~**Claude connector (M–L)**~~: done (unreleased), with OAuth 2.1 (dynamic registration, PKCE, rotating refresh tokens), an admin consent page, read tools, approval-gated `request_*` tools and suggestions. Not yet: error tools beyond failed runs and audit entries (they grow with the error log below), and a read-only API key for the Knowledge Bank. Was: a `/mcp` endpoint with OAuth sign-in (Pylon
-  admins only), a list of connected clients and Disconnect. Standard read
-  tools `app_status`, `recent_errors`, `error_details`, `activity_log`,
-  `backups` and `scheduled_jobs`, plus Pylon's own (jobs, runs, targets). A
-  "Let Claude suggest and request changes" switch, off by default;
-  `request_*` tools that change nothing until an admin approves them in Pylon
-  (a backup run may be allowed to start at once); and `suggest_improvement`,
-  `list_suggestions` and `mark_suggestion_added` for ideas that go into this
-  roadmap. This also covers the "read-only API with a key" the Knowledge Bank
-  is waiting for, to show Pylon's backup health on its Proxmox page. Copy
-  Mileage Tracker (`server/src/connector.js`, `server/src/changes.js`) and
-  DueBright (`server/utils/mcp.ts`).
-- ~~**In-app changelog (S)**~~: done (unreleased). Was: the version is shown today; add a changelog page
-  read from `CHANGELOG.md`, the same source as the version. Copy LoopyKin or
-  CMS (`src/pages/VersionHistory.tsx`).
+- **Two-step sign-in (M):** an authenticator app plus recovery codes in
+  Pylon, through Proxmox's TFA API, and an admin can reset it for a user.
+  Copy Knowledge Bank (`src/auth.ts`, `src/passkeys.ts`).
+- **Scheduled jobs page (S):** one page listing every background job (backup
+  jobs, backup checks, host cleanup, host config backup, update checks) with
+  last run, next run, result and "Run now". Copy CMS
+  (`src/pages/AdminScheduledJobs.tsx`) or DueBright.
+- **Read-only API key for the Knowledge Bank (S):** a key the bank can use to
+  show Pylon's backup health on its Proxmox page, without the OAuth connector.
 - **Daily checklist (M):** each release section in `CHANGELOG.md` ends with
   `### Try it` lines; Pylon shows them with Pass/Fail, and the connector's
   `checklist` and `save_check` read and test them. Copy Knowledge Bank
@@ -132,7 +109,7 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 ### Standard
 
 - **Sessions (S):** a list of signed-in devices and "sign out other devices".
-  Builds on "Persistent sessions", done (unreleased). Copy DueBright
+  Builds on persistent sessions (0.4.0). Copy DueBright
   (`src/pages/AdminSecurity.tsx`).
 - **Alerts:** a bell in Pylon plus email or push for new errors, failed
   backups and full disks. Covered by "Notifications", already planned under
@@ -141,8 +118,43 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
   email; Notifications' direct email uses it. Copy CMS
   (`src/pages/AdminMailSettings.tsx`).
 
-Separate roles are done (unreleased): Administrator, Operator and Read-only,
-mapped from Proxmox privileges ("Roles in Pylon" under "Later: the wider UI").
+### Optional
+
+- **Feature flags (S):** switch features on or off without a release. Copy
+  DueBright.
+- **Maintenance mode (S):** admins still get in; everyone else sees a message.
+  Copy DueBright.
+
+### App updates
+
+Pylon already has most of this: the Updates page (`web/src/pages/Updates.tsx`)
+checks and installs, automatic updates are on by default (`pylon-update.timer`,
+05:15), a failed start rolls back by itself and skips that version, and it waits
+while a backup or restore runs. Still missing:
+
+- **App updates: update time on the Updates page (S):** only the on/off switch is on the
+  Updates page; the time is fixed in `deploy/pylon-update.timer`. Let an admin
+  set the time (and time zone) there. Copy DueBright or Mileage Tracker.
+- **App updates: config backup first (S):** copy Pylon's config and data
+  directory (jobs, targets, encrypted secrets) before every update
+  and keep the last few, so going back also restores the settings from just
+  before. Copy Mileage Tracker (`scripts/proxmox/mileage-update.sh`).
+- **App updates: Go back to this version (M):** today only `pylon.prev` is kept,
+  for the automatic go-back. Keep at least the last 3 binaries and list them on
+  the Updates page, each with "Go back to this version" (the shell already has
+  `pylon-update --version`). Going back holds automatic updates until an admin
+  resumes them, and refuses a version that can't read the current config. Copy
+  Knowledge Bank (`src/sysupdate.ts`, Overview → Updates → Versions).
+- **App updates: show the update working (S):** the page polls every 10
+  seconds and shows the last result afterwards. While it installs (or goes
+  back), show each step with a progress bar, then "Restarting… this page
+  reconnects by itself", reload when the new version answers, and end with a
+  clear success or failure message and the log. Copy DueBright
+  (`src/components/admin/AppUpdates.tsx`).
+- **App updates: Claude can request updates (S):** `app_status` already shows
+  the last update check; add `request_update` and `request_rollback` beside
+  the other `request_*` tools, waiting for an admin's approval like them. Copy
+  Mileage Tracker (`server/src/connector.js`).
 
 ## Next: multiple nodes and clusters
 
@@ -368,19 +380,15 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
   NICs and VLANs with connected guests and their IPs, plus adding and editing
   bridges and VLANs. Still to do: a storage view with content, and network
   follow-ups (bonds, SDN zones and VNets, firewall rules).
-- ~~**Roles in Pylon (M)**~~, ~~**Audit log (S)**~~ and ~~**Persistent
-  sessions (S)**~~: done (unreleased); all three are part of the admin
-  standard above. Follow-ups:
-  - **Rights per pool or guest (S–M):** rights come from privileges on `/`
-    only. Check `/vms/<id>` and `/pool/<name>` too, so someone with
-    VM.Backup on one pool can back it up (and only it) from Pylon.
-  - **Audit to syslog (S):** also send entries to the journal/syslog so they
-    can be shipped off the node and can't be edited by someone with root on
-    it.
-  - **Sign out everywhere (S):** list your own sessions and end the others.
-  - ~~**Named accounts, root kept off custom domains**~~: done (unreleased).
-    Next: require two-factor sign-in for accounts used on a custom domain,
-    and a group-based option (roles on a Proxmox group instead of each user).
+- **Rights per pool or guest (S–M):** rights come from privileges on `/`
+  only. Check `/vms/<id>` and `/pool/<name>` too, so someone with
+  VM.Backup on one pool can back it up (and only it) from Pylon.
+- **Audit to syslog (S):** also send entries to the journal/syslog so they
+  can be shipped off the node and can't be edited by someone with root on
+  it.
+- ~~**Named accounts, root kept off custom domains**~~: done (unreleased).
+  Next: require two-factor sign-in for accounts used on a custom domain,
+  and a group-based option (roles on a Proxmox group instead of each user).
 - **Prometheus metrics (S):** backup age, size, duration and failures per
   guest, for Grafana alerting.
 - **Encryption key tools (S):** key fingerprint per backup in the manifest, a
