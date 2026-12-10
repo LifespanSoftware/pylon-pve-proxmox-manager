@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from 'react'
 import { CloudUpload, ExternalLink, Play, Power, RotateCcw, Search, Server, Square } from 'lucide-react'
-import { api, Backup, pve, Resource, Target, VzdumpOption } from '../api'
+import { api, Backup, pve, Resource, Target, targetWhere, VzdumpOption } from '../api'
 import { useMe, useResources } from '../App'
 import { AreaChart, bytes, Card, Confirm, Drawer, duration, Empty, GuestIcon, Meter, Modal, pct, Segmented, Spinner, StatusBadge, Tags, useToast, usePoll, dateTime, Field } from '../ui'
 import { OptionsEditor, RestoreModal, VerifyBadge } from './Backups'
@@ -254,11 +254,11 @@ function BackupNowModal({ g, onClose }: { g: Resource; onClose: () => void }) {
         }}>{busy && <Spinner />}Start backup</button>
       </>
     }>
-      {targets.data && targets.data.length === 0 ? <p className="muted">Add an S3 target first, under S3 Backups → Targets.</p> : (
+      {targets.data && targets.data.length === 0 ? <p className="muted">Add a backup target first, under Backups → Targets.</p> : (
         <div className="form-grid">
           <Field label="Target" full>
             <select className="select input" value={tid} onChange={(e) => setTargetId(e.target.value)}>
-              {(targets.data || []).map((t) => <option key={t.id} value={t.id}>{t.name} · {t.bucket}</option>)}
+              {(targets.data || []).map((t) => <option key={t.id} value={t.id}>{t.name} · {targetWhere(t)}</option>)}
             </select>
           </Field>
           <Field label="Mode" full hint="Snapshot keeps the guest running. Stop gives the most consistent backup. One-off backups are zstd-compressed, unencrypted and never pruned. Use a job for encryption and retention.">

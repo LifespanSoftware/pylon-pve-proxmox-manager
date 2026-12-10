@@ -154,7 +154,7 @@ func (r *Runner) StartHostBackup(nodes []string, auth pve.Auth, trigger, user st
 	hb := cfg.HostBackup
 	target, ok := cfg.Target(hb.TargetID)
 	if !ok {
-		return "", errors.New("host config backup: choose an S3 target first")
+		return "", errors.New("host config backup: choose a backup target first")
 	}
 	if hb.EncryptRecipient == "" && hb.EncryptPassphrase == "" {
 		return "", errors.New("host config backup: set an encryption key first; the copies hold secrets")

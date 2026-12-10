@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -251,4 +253,50 @@ func (s *Systemd) SetTimer(ctx context.Context, on bool) error {
 		return fmt.Errorf("systemctl %s %s: %s", verb, timerUnit, strings.TrimSpace(out+" "+err.Error()))
 	}
 	return nil
+}
+
+// DataBackup is a copy of Pylon's data that pylon-update took before an
+// update (update-backups/ in the data dir).
+type DataBackup struct {
+	Name string    `json:"name"`
+	Time time.Time `json:"time"`
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	Size int64     `json:"size"`
+}
+
+var backupRE = regexp.MustCompile(`^pylon-data-(\d{8}-\d{6})-(.+)-to-(.+)\.tar\.gz$`)
+
+// BackupDir is where pylon-update keeps them.
+func BackupDir(dataDir string) string { return filepath.Join(dataDir, "update-backups") }
+
+// ListBackups returns the backups taken before updates, newest first.
+func ListBackups(dataDir string) []DataBackup {
+	entries, _ := os.ReadDir(BackupDir(dataDir))
+	out := []DataBackup{}
+	for _, e := range entries {
+		m := backupRE.FindStringSubmatch(e.Name())
+		if m == nil || !e.Type().IsRegular() {
+			continue
+		}
+		t, err := time.ParseInLocation("20060102-150405", m[1], time.UTC)
+		if err != nil {
+			continue
+		}
+		b := DataBackup{Name: e.Name(), Time: t, From: m[2], To: m[3]}
+		if info, err := e.Info(); err == nil {
+			b.Size = info.Size()
+		}
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Time.After(out[j].Time) })
+	return out
+}
+
+// BackupPath is the file for name, or "" if name isn't one of them.
+func BackupPath(dataDir, name string) string {
+	if !backupRE.MatchString(name) || strings.ContainsAny(name, `/\`) {
+		return ""
+	}
+	return filepath.Join(BackupDir(dataDir), name)
 }

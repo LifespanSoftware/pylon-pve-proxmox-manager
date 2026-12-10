@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, Bot, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, Bot, Bug, CalendarClock, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
@@ -20,6 +20,8 @@ import HostConfig from './pages/HostConfig'
 import Changelog from './pages/Changelog'
 import Connector from './pages/Connector'
 import Connect from './pages/Connect'
+import Errors from './pages/Errors'
+import Scheduled from './pages/Scheduled'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
@@ -77,7 +79,7 @@ const NAV = [
   { id: 'tasks', label: 'Tasks', icon: Activity },
   { id: 'nodes', label: 'Nodes', icon: Network },
   { section: 'Protection' },
-  { id: 'backups', label: 'S3 Backups', icon: CloudUpload },
+  { id: 'backups', label: 'Backups', icon: CloudUpload },
   { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
   { id: 'backups/history', label: 'Backup history', icon: ListChecks },
   { id: 'library', label: 'ISO library', icon: Disc3 },
@@ -85,6 +87,8 @@ const NAV = [
   { section: 'System' },
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
+  { id: 'errors', label: 'Errors', icon: Bug, right: 'audit', count: 'errors' },
+  { id: 'scheduled', label: 'Scheduled jobs', icon: CalendarClock },
   { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure' },
   { id: 'connector', label: 'Claude connector', icon: Bot, right: 'configure' },
   { id: 'updates', label: 'Updates', icon: CircleArrowUp },
@@ -92,7 +96,7 @@ const NAV = [
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'S3 Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog', connector: 'Claude connector', connect: 'Connect Claude' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog', connector: 'Claude connector', connect: 'Connect Claude', errors: 'Errors', scheduled: 'Scheduled jobs' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -118,6 +122,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
   const me = useMe()
   const res = usePoll(() => pve<Resource[]>('/cluster/resources'), 5000)
   const upd = usePoll(() => api<UpdateStatus>('/api/updates'), 15 * 60 * 1000)
+  const errs = usePoll(() => (me.rights.audit ? api<{ open: number }>('/api/errors?count=1') : Promise.resolve({ open: 0 })), 60 * 1000)
   const justUpdated = useJustUpdated(me.version)
   const resources = res.data || []
   const guestCount = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).length
@@ -148,6 +153,8 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'cleanup': body = me.rights.configure ? <Cleanup /> : <Dashboard go={go} />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
+    case 'errors': body = me.rights.audit ? <Errors /> : <Dashboard go={go} />; break
+    case 'scheduled': body = <Scheduled go={go} />; break
     default: body = <Dashboard go={go} />
   }
 
@@ -167,7 +174,8 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
               <button key={n.id} className={`nav-item ${isActive(n.id) ? 'active' : ''}`} onClick={() => go(n.id)}>
                 <n.icon size={17} />
                 {n.label}
-                {'count' in n && guestCount > 0 && <span className="count">{guestCount}</span>}
+                {'count' in n && n.count === 'guests' && guestCount > 0 && <span className="count">{guestCount}</span>}
+                {'count' in n && n.count === 'errors' && (errs.data?.open || 0) > 0 && <span className="count" title="Open errors" style={{ background: 'var(--err-soft)', color: 'var(--err)' }}>{errs.data!.open}</span>}
               </button>
             ),
           )}

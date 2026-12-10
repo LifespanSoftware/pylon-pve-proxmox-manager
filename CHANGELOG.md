@@ -9,6 +9,72 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Before you upgrade
+
+- **Two-step sign-in** is Proxmox's own two-factor authentication, set up
+  from Pylon (Settings). It needs Proxmox VE 7.2 or later; on older versions
+  set it up in Proxmox and sign in with the code as before.
+- **SMB share targets** are mounted by Pylon with `mount.cifs`, which
+  Proxmox VE includes (`cifs-utils`). On an agent node the share is mounted
+  there too, so it must reach the share as well.
+- **Folder targets** must already exist on every node that backs up to
+  them; Pylon never creates the folder, so an unplugged disk can't fill up
+  the node.
+
+### Added
+
+- **Back up to a local folder or an SMB share** as well as S3 (Backups →
+  Targets → Add local folder / Add SMB share). Same layout, retention,
+  checks, restores, library and host config copies as a bucket. Each target
+  has a **Test** button that writes and removes a small file. SMB passwords
+  are stored encrypted, and passed to the mount in a temporary credentials
+  file, never on the command line.
+- **Errors** (System → Errors): Pylon's own errors in one log, grouped by
+  fingerprint so the same fault shows once, with a count, when it was first
+  and last seen, the stack, and its latest occurrences. Server errors (a
+  crash or a 500 in Pylon itself), background errors (failed runs, a
+  scheduled job that couldn't start, a failed cleanup, an unreachable
+  target, a failed update) and errors in your browser all go there.
+  **Resolve** marks one fixed; it reopens by itself if it happens again.
+  Open errors show in the sidebar and under Needs attention.
+- **Scheduled jobs** (System → Scheduled jobs): every background job in one
+  list (backup jobs, host config backup, host cleanup, Pylon updates,
+  target checks, signing out idle sessions) with its schedule, last run,
+  result, next run and **Run now**.
+- **Two-step sign-in** (Settings → Two-step sign-in): add an authenticator
+  app by scanning a QR code, and make ten recovery codes, each usable once.
+  Signing in then asks for the app's code or a recovery code. On the Users
+  page, an admin sees who has it and can **reset** it for someone who lost
+  their phone (confirmed with the admin's own password, and audited).
+- **A backup before every update:** the updater copies Pylon's data
+  (settings, jobs, history, audit and error logs, the secret key) to
+  `/var/lib/pylon/update-backups/` before installing, keeps the newest five,
+  and refuses to update if it can't. If the new version doesn't start, the
+  data is put back along with the old version. The Updates page lists them
+  with a download.
+- Claude connector: `recent_errors` and `error_details` read the new error
+  log; `request_resolve_error` asks for an error to be marked resolved
+  (waiting for an admin like other requests); `scheduled_jobs` includes the
+  full list of background jobs.
+
+### Try it
+
+- Backups → Targets → Add local folder, pick an existing folder, press Test,
+  save, then Backup now a guest to it and restore it.
+- Add an SMB share with a wrong password and press Test: it says the user
+  name or password is wrong. Fix it and Test again.
+- Settings → Two-step sign-in → set up an authenticator app and make
+  recovery codes; sign out and back in with a code, then with a recovery
+  code (it works once).
+- Users → reset two-step sign-in for that account; it signs in with just a
+  password again.
+- System → Scheduled jobs → Run now on a backup job; its last run and result
+  change when it finishes.
+- System → Errors: resolve an error, make it happen again, and see it
+  reopen.
+- Run `pylon-update --force` on a node and check
+  `/var/lib/pylon/update-backups/` and the Updates page for the new backup.
+
 ## [0.7.0] - 2026-12-01
 
 ### Before you upgrade

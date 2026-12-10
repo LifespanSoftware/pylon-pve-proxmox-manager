@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,26 +112,61 @@ func (c *Client) Do(ctx context.Context, auth Auth, method, path string, params 
 	return json.Unmarshal(env.Data, out)
 }
 
-// Login exchanges a username/password for a ticket.
+// Login exchanges a username/password for a ticket. When the account has
+// two-step sign-in, otp is either a code from the authenticator app or one
+// of its recovery codes; Proxmox's challenge flow (PVE 7.2+) takes both.
 func (c *Client) Login(ctx context.Context, username, password, otp string) (Auth, error) {
-	p := url.Values{"username": {username}, "password": {password}}
-	if otp != "" {
-		p.Set("otp", otp)
-	}
-	var res struct {
+	type ticket struct {
 		Ticket   string `json:"ticket"`
 		CSRF     string `json:"CSRFPreventionToken"`
 		Username string `json:"username"`
 		NeedTFA  int    `json:"NeedTFA"`
 	}
-	if err := c.Do(ctx, Auth{}, http.MethodPost, "/access/ticket", p, &res); err != nil {
+	var res ticket
+	if err := c.Do(ctx, Auth{}, http.MethodPost, "/access/ticket", url.Values{"username": {username}, "password": {password}}, &res); err != nil {
 		return Auth{}, err
 	}
-	if res.NeedTFA == 1 && otp == "" {
+	if res.NeedTFA != 1 {
+		return Auth{Ticket: res.Ticket, CSRFToken: res.CSRF, Username: res.Username}, nil
+	}
+	otp = strings.TrimSpace(otp)
+	if otp == "" {
 		return Auth{}, ErrNeedTFA
 	}
-	return Auth{Ticket: res.Ticket, CSRFToken: res.CSRF, Username: res.Username}, nil
+	// Answer the challenge in the ticket: "totp:123456" or "recovery:abcd-…".
+	answer := "recovery:" + otp
+	if IsTOTPCode(otp) {
+		answer = "totp:" + strings.ReplaceAll(otp, " ", "")
+	}
+	var done ticket
+	err := c.Do(ctx, Auth{}, http.MethodPost, "/access/ticket", url.Values{"username": {username},
+		"tfa-challenge": {res.Ticket}, "password": {answer}}, &done)
+	if err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusUnauthorized {
+			return Auth{}, ErrBadTFA
+		}
+		return Auth{}, err
+	}
+	return Auth{Ticket: done.Ticket, CSRFToken: done.CSRF, Username: done.Username}, nil
 }
+
+// IsTOTPCode: six digits (spaces allowed), as opposed to a recovery code.
+func IsTOTPCode(s string) bool {
+	s = strings.ReplaceAll(s, " ", "")
+	if len(s) != 6 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ErrBadTFA: the password was right but the code wasn't.
+var ErrBadTFA = errors.New("that code didn't work")
 
 var ErrNeedTFA = fmt.Errorf("two-factor code required")
 

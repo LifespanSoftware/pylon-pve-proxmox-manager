@@ -20,7 +20,7 @@ import (
 
 type changeRequest struct {
 	ID        string            `json:"id"`
-	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup
+	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup | resolve_error
 	Params    map[string]string `json:"params"`
 	Summary   string            `json:"summary"` // in words, for the admin
 	Reason    string            `json:"reason"`
@@ -76,6 +76,15 @@ func (s *Server) describe(kind string, p map[string]string) (string, error) {
 			return "", errors.New("host config backup isn't set up in Pylon (Protection → Host config)")
 		}
 		return "Take a host config copy of every node now", nil
+	case "resolve_error":
+		g, ok := s.Errors.Get(p["error_id"])
+		if !ok {
+			return "", fmt.Errorf("no error %q; see recent_errors for ids (error:…)", p["error_id"])
+		}
+		if g.Resolved {
+			return "", errors.New("that error is already resolved")
+		}
+		return fmt.Sprintf("Mark the error %q (%d×) as resolved", clipText(g.Message, 100), g.Count), nil
 	}
 	return "", fmt.Errorf("unknown request %q", kind)
 }
@@ -84,9 +93,9 @@ func requestTool(kind string) func(c mcpCall, a map[string]any) (any, error) {
 	return func(c mcpCall, a map[string]any) (any, error) {
 		s := c.s
 		p := map[string]string{}
-		for _, k := range []string{"job_id", "target_id"} {
+		for _, k := range []string{"job_id", "target_id", "error_id"} {
 			if v := argStr(a, k); v != "" {
-				p[k] = v
+				p[k] = strings.TrimPrefix(v, "error:")
 			}
 		}
 		if e, ok := a["enabled"].(bool); ok {
@@ -204,6 +213,10 @@ func (s *Server) applyRequest(r *http.Request, req *changeRequest, auth pve.Auth
 		}
 	case "host_config_backup":
 		runID, err = s.Run.StartHostBackup(nil, auth, "claude", who)
+	case "resolve_error":
+		if s.Errors.Resolve([]string{req.Params["error_id"]}, true, who) == 0 {
+			err = errors.New("the error was already resolved or deleted")
+		}
 	default:
 		err = fmt.Errorf("unknown request %q", req.Kind)
 	}

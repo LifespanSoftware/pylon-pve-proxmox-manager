@@ -13,6 +13,8 @@ const AREAS = [
   { value: 'settings', label: 'Settings' },
   { value: 'history', label: 'History' },
   { value: 'user', label: 'Users' },
+  { value: 'tfa', label: 'Two-step' },
+  { value: 'error', label: 'Errors' },
   { value: 'agent', label: 'Agents' },
 ]
 
@@ -21,13 +23,15 @@ const LABELS: Record<string, string> = {
   'settings.update': 'Changed settings', 'settings.token': 'Set API token',
   'target.create': 'Added target', 'target.update': 'Edited target', 'target.delete': 'Removed target',
   'job.create': 'Created job', 'job.update': 'Edited job', 'job.delete': 'Deleted job', 'job.run': 'Ran job',
-  'backup.now': 'Backed up now', 'backup.verify': 'Checked backups', 'update.run': 'Started update', 'update.auto': 'Changed automatic updates', 'backup.delete': 'Deleted backup', 'backup.download': 'Downloaded backup', 'backup.upload': 'Uploaded backup', 'restore': 'Started restore',
+  'backup.now': 'Backed up now', 'backup.verify': 'Checked backups', 'update.run': 'Started update', 'update.auto': 'Changed automatic updates', 'update.backup.download': 'Downloaded pre-update backup', 'backup.delete': 'Deleted backup', 'backup.download': 'Downloaded backup', 'backup.upload': 'Uploaded backup', 'restore': 'Started restore',
   'run.cancel': 'Cancelled run', 'history.delete': 'Deleted history entry', 'history.delete-failed': 'Deleted failed runs', 'cleanup.run': 'Cleaned up host', 'cleanup.settings': 'Changed host cleanup',
   'library.upload': 'Uploaded to library', 'library.download': 'Sent library file to node', 'library.delete': 'Deleted library file', 'library.dedupe': 'Removed local duplicates',
   'hostconfig.settings': 'Changed host config backup', 'hostconfig.run': 'Backed up host config', 'hostconfig.download': 'Downloaded host config', 'hostconfig.delete': 'Deleted host config copy',
   'key.generate': 'Generated key pair',
   'connector.connect': 'Connected Claude', 'connector.disconnect': 'Disconnected Claude', 'connector.settings': 'Changed Claude connector', 'connector.request': 'Claude asked for a change', 'connector.apply': 'Carried out Claude\'s request', 'connector.reject': 'Rejected Claude\'s request', 'connector.suggest': 'Claude suggested', 'settings.access': 'Changed sign-in settings',
   'agent.code': 'Made pairing code', 'agent.pair': 'Paired agent', 'agent.remove': 'Removed agent',
+  'error.resolve': 'Resolved errors', 'error.reopen': 'Reopened errors', 'error.delete': 'Deleted errors', 'scheduled.run': 'Ran scheduled job now',
+  'tfa.add': 'Added authenticator app', 'tfa.recovery': 'Made recovery codes', 'tfa.remove': 'Removed two-step method', 'tfa.reset': 'Reset two-step sign-in',
   'user.create': 'Added user', 'user.update': 'Edited user', 'user.delete': 'Removed user', 'user.password': 'Set password',
 }
 

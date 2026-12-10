@@ -107,6 +107,10 @@ type Runner struct {
 	// or nil if that node has none. Nil means single-node.
 	Remote func(node string) Executor
 
+	// OnFinished is called after each run ends (the error log records
+	// failed ones). May be nil.
+	OnFinished func(run *Run)
+
 	mu       sync.Mutex
 	runs     []*Run
 	saveMu   sync.Mutex // serialises writes of runs.json
@@ -267,6 +271,9 @@ func (r *Runner) finish(run *Run) {
 	}
 	run.mu.Unlock()
 	r.save()
+	if r.OnFinished != nil {
+		r.OnFinished(run.Snapshot(true))
+	}
 }
 
 // StartJob starts a backup job in the background and returns its run id.
@@ -385,7 +392,7 @@ func noPylonError(node string) error {
 }
 
 func (r *Runner) runJob(ctx context.Context, run *Run, job config.Job, target config.Target, store *s3store.Store, auth pve.Auth, pc config.PVE) error {
-	run.logf("Job %q → s3://%s/%s (%s)", job.Name, target.Bucket, strings.Trim(target.Prefix, "/"), target.Endpoint)
+	run.logf("Job %q → %s", job.Name, target.Where())
 	if len(job.Options) > 0 {
 		run.logf("vzdump options: %s", strings.Join(optionArgs(job.Options), " "))
 	}

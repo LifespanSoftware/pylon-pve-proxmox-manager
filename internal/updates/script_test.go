@@ -196,3 +196,80 @@ func TestUpdaterOnHub(t *testing.T) {
 		t.Errorf("again: %v\n%s", e.state(), out)
 	}
 }
+
+func TestUpdaterBacksUpDataFirst(t *testing.T) {
+	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer health.Close()
+	e := newScriptEnv(t, "none", health.URL+"/")
+	_ = os.WriteFile(filepath.Join(e.data, "config.json"), []byte(`{"jobs":[]}`), 0o600)
+	_ = os.WriteFile(filepath.Join(e.data, "secret.key"), []byte("key"), 0o600)
+	_ = os.MkdirAll(filepath.Join(e.data, "dump"), 0o755)
+	_ = os.WriteFile(filepath.Join(e.data, "dump", "big.vma"), []byte("not backed up"), 0o600)
+	// Old backups beyond the newest five are removed.
+	bdir := filepath.Join(e.data, "update-backups")
+	_ = os.MkdirAll(bdir, 0o700)
+	for i := 0; i < 6; i++ {
+		f := filepath.Join(bdir, fmt.Sprintf("pylon-data-2026010%d-000000-v0.%d-to-v0.%d.tar.gz", i, i, i+1))
+		_ = os.WriteFile(f, []byte("old"), 0o600)
+		ts := time.Now().Add(-time.Duration(10-i) * time.Hour)
+		_ = os.Chtimes(f, ts, ts)
+	}
+	if out, err := e.run(); err != nil || e.version() != "pylon "+newVer {
+		t.Fatalf("update: %v\n%s", err, out)
+	}
+	list, _ := filepath.Glob(filepath.Join(bdir, "pylon-data-*.tar.gz"))
+	if len(list) != 5 {
+		t.Fatalf("kept %d backups: %v", len(list), list)
+	}
+	newest, _ := filepath.Glob(filepath.Join(bdir, "pylon-data-*-v1.0.0-to-"+newVer+".tar.gz"))
+	if len(newest) != 1 {
+		t.Fatalf("no backup of this update in %v", list)
+	}
+	names := tarNames(t, newest[0])
+	if !names["config.json"] || !names["secret.key"] || names["dump/big.vma"] || names["update-state.json"] {
+		t.Errorf("backup holds %v", names)
+	}
+	if st, _ := os.Stat(newest[0]); st.Mode().Perm() != 0o600 {
+		t.Errorf("backup mode %v", st.Mode())
+	}
+}
+
+func TestUpdaterRestoresDataOnRollback(t *testing.T) {
+	e := newScriptEnv(t, "none", "")
+	e.agent(0, 5*time.Second)
+	_ = os.WriteFile(filepath.Join(e.data, "config.json"), []byte(`{"before":true}`), 0o600)
+	// The fake systemctl lets the "new version" rewrite the config before it fails.
+	sc := filepath.Join(e.dir, "path", "systemctl")
+	b, _ := os.ReadFile(sc)
+	_ = os.WriteFile(sc, []byte(strings.Replace(string(b), "exit 0\n",
+		"[ \"$1 $2\" = 'restart pylon' ] && [ ! -f "+e.dir+"/once ] && touch "+e.dir+"/once && echo '{\"migrated\":true}' > "+filepath.Join(e.data, "config.json")+"\nexit 0\n", 1)), 0o755)
+	if out, err := e.run(); err == nil {
+		t.Fatalf("should roll back:\n%s", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.data, "config.json")); string(b) != `{"before":true}` {
+		t.Errorf("config after rollback: %s", b)
+	}
+}
+
+func tarNames(t *testing.T, path string) map[string]bool {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(gz)
+	out := map[string]bool{}
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			break
+		}
+		out[strings.TrimPrefix(h.Name, "./")] = true
+	}
+	return out
+}

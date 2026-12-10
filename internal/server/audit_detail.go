@@ -71,17 +71,26 @@ func changes(triples ...any) string {
 func targetChanges(old, new config.Target) string {
 	c := changes(
 		"name", old.Name, new.Name,
+		"kind", old.KindOf(), new.KindOf(),
+		"folder", old.Path, new.Path,
+		"share", old.Share, new.Share,
+		"domain", old.Domain, new.Domain,
+		"SMB version", old.SMBVersion, new.SMBVersion,
 		"endpoint", old.Endpoint, new.Endpoint,
 		"region", old.Region, new.Region,
 		"bucket", old.Bucket, new.Bucket,
 		"prefix", old.Prefix, new.Prefix,
-		"access key", old.AccessKey, new.AccessKey,
+		"access key or user name", old.AccessKey, new.AccessKey,
 		"TLS", old.UseSSL, new.UseSSL,
 		"path-style", old.PathStyle, new.PathStyle,
 		"storage class", old.StorageClass, new.StorageClass,
 		"part size MB", old.PartSizeMB, new.PartSizeMB)
 	if old.SecretKey != new.SecretKey {
-		c = joinChanges(c, "secret key changed")
+		what := "secret key"
+		if new.KindOf() == config.TargetSMB {
+			what = "password"
+		}
+		c = joinChanges(c, what+" changed")
 	}
 	if c == "" {
 		return "no changes"

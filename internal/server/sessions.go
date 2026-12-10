@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -105,12 +106,21 @@ func (s *Server) reap() {
 }
 
 func (s *Server) reapOnce(now time.Time) {
+	n := 0
 	s.mu.Lock()
 	for id, ss := range s.sessions {
 		if ss.expired(now) {
 			delete(s.sessions, id)
+			n++
 		}
 	}
 	s.mu.Unlock()
 	s.saveSessions() // also keeps LastSeen on disk roughly current
+	s.chores.record(schedSessions, now, nil, fmt.Sprintf("%d signed out, %d still signed in", n, s.sessionCount()))
+}
+
+func (s *Server) sessionCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.sessions)
 }

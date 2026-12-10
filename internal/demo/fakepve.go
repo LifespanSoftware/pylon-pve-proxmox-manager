@@ -263,13 +263,7 @@ func (p *PVE) HandlerAs(self string) http.Handler {
 		_ = r.ParseForm()
 
 		if path == "/access/ticket" && r.Method == http.MethodPost {
-			u, pw := r.PostForm.Get("username"), r.PostForm.Get("password")
-			if p.acc.login(u, pw) {
-				data(w, map[string]any{"ticket": "PVE:" + u + ":DEMO", "CSRFPreventionToken": "demo", "username": u})
-				return
-			}
-			w.WriteHeader(401)
-			data(w, nil)
+			p.acc.ticket(w, r)
 			return
 		}
 		authz := r.Header.Get("Authorization")

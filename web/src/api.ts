@@ -61,6 +61,7 @@ export interface UpdateStatus {
   lastRun?: { time: string; result: string; current: string; latest: string; message: string; check: boolean }
   failed?: string; managed: boolean; autoUpdate?: boolean; running?: boolean; nextRun?: string
   nodes: { node: string; role: 'hub' | 'agent'; version?: string; behind: boolean }[]
+  backups?: { name: string; time: string; from: string; to: string; size: number }[]
 }
 export interface PylonRole { id: string; label: string; pveRole: string; help: string }
 export interface UserAccount {
@@ -79,10 +80,24 @@ export interface Resource {
 
 export interface Task { upid: string; node: string; type: string; id: string; user: string; starttime: number; endtime?: number; status?: string }
 
+export type TargetKind = 's3' | 'folder' | 'smb'
+
 export interface Target {
-  id: string; name: string; endpoint: string; region?: string; bucket: string; prefix?: string; accessKey: string
+  id: string; name: string; kind?: TargetKind; path?: string; share?: string; domain?: string; smbVersion?: string
+  endpoint: string; region?: string; bucket: string; prefix?: string; accessKey: string
   secretKey?: string; useSSL: boolean; pathStyle: boolean; storageClass?: string; partSizeMB?: number; hasSecret?: boolean
 }
+
+/** Where a target keeps its backups, in a few words. */
+export function targetWhere(t: Target): string {
+  const sub = (t.prefix || '').replace(/^\/+|\/+$/g, '')
+  const join = (base: string) => sub ? base.replace(/\/+$/, '') + '/' + sub : base
+  if (t.kind === 'folder') return join(t.path || '')
+  if (t.kind === 'smb') return join(t.share || '')
+  return join(t.bucket)
+}
+
+export const TARGET_KINDS: Record<TargetKind, string> = { s3: 'S3 bucket', folder: 'Local folder', smb: 'SMB share' }
 
 export interface Retention { keepLast: number; keepDaily: number; keepWeekly: number; keepMonthly: number; keepYearly: number }
 

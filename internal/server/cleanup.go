@@ -222,33 +222,9 @@ func (s *Server) StartCleanupLoop(ctx context.Context) {
 				}
 				next = cleanup.NextAuto(now)
 				if c := s.Cfg.Get(); c.Cleanup.Auto {
-					s.cleanAllNodes(ctx, c)
+					s.cleanAllNodesAs(ctx, c, pve.Auth{APIToken: c.PVE.APIToken}, "schedule", "")
 				}
 			}
 		}
 	}()
-}
-
-// cleanAllNodes runs the saved rules on every node at once.
-func (s *Server) cleanAllNodes(ctx context.Context, c config.Config) {
-	var wg sync.WaitGroup
-	for _, n := range s.cleanupNodes() {
-		wg.Add(1)
-		go func(node string) {
-			defer wg.Done()
-			rep, err := s.cleanNode(ctx, node, c.Cleanup, pve.Auth{APIToken: c.PVE.APIToken}, false, "schedule", "")
-			e := AuditEntry{Time: time.Now().UTC(), User: "scheduled", Action: "cleanup.run", Object: node, OK: err == nil && rep.Failed == 0}
-			if err != nil {
-				e.Error = err.Error()
-			} else {
-				s.recordCleanup(rep)
-				e.Detail = rep.Summary()
-				if rep.Failed > 0 {
-					e.Error = fmt.Sprintf("%d item(s) couldn't be deleted", rep.Failed)
-				}
-			}
-			s.Audit.add(e)
-		}(n.Node)
-	}
-	wg.Wait()
 }

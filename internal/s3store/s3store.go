@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -32,11 +33,35 @@ import (
 const TimeLayout = "2006_01_02-15_04_05"
 
 type Store struct {
-	t   config.Target
-	cli *minio.Client
+	t  config.Target
+	be backend
 }
 
+// New opens a target's store. An SMB target is mounted first if it isn't
+// already, so New may take a few seconds for one.
 func New(t config.Target) (*Store, error) {
+	return NewContext(context.Background(), t)
+}
+
+// NewContext is New with a context for mounting an SMB share.
+func NewContext(ctx context.Context, t config.Target) (*Store, error) {
+	switch t.KindOf() {
+	case config.TargetFolder:
+		p := filepath.Clean(strings.TrimSpace(t.Path))
+		if !filepath.IsAbs(p) || p == "/" {
+			return nil, errors.New("the folder must be a full path, such as /mnt/backups")
+		}
+		return &Store{t: t, be: &dirBackend{root: p, what: "folder"}}, nil
+	case config.TargetSMB:
+		dir, err := MountSMB(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		return &Store{t: t, be: &dirBackend{root: dir, what: "mount of " + NormalizeShare(t.Share) + " at"}}, nil
+	case config.TargetS3:
+	default:
+		return nil, fmt.Errorf("unknown target kind %q", t.Kind)
+	}
 	if t.Endpoint == "" || t.Bucket == "" {
 		return nil, errors.New("endpoint and bucket are required")
 	}
@@ -55,7 +80,11 @@ func New(t config.Target) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{t: t, cli: cli}, nil
+	mb := t.PartSizeMB
+	if mb <= 0 {
+		mb = 64
+	}
+	return &Store{t: t, be: &s3backend{cli: cli, bucket: t.Bucket, partSize: uint64(mb) << 20, storageClass: t.StorageClass}}, nil
 }
 
 func (s *Store) key(rel string) string {
@@ -74,20 +103,17 @@ func (s *Store) rel(key string) string {
 	return strings.TrimPrefix(key, p+"/")
 }
 
-// Test checks credentials and write access by writing and removing a small object.
+// Test checks the target is reachable and writable by writing and removing
+// a small file.
 func (s *Store) Test(ctx context.Context) error {
-	ok, err := s.cli.BucketExists(ctx, s.t.Bucket)
-	if err != nil {
-		return fmt.Errorf("cannot reach bucket: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("bucket %q does not exist", s.t.Bucket)
+	if err := s.be.test(ctx); err != nil {
+		return err
 	}
 	k := s.key(".pylon-write-test")
-	if _, err := s.cli.PutObject(ctx, s.t.Bucket, k, strings.NewReader("ok"), 2, minio.PutObjectOptions{}); err != nil {
+	if _, err := s.be.put(ctx, k, strings.NewReader("ok"), 2, "text/plain"); err != nil {
 		return fmt.Errorf("write test failed: %w", err)
 	}
-	if err := s.cli.RemoveObject(ctx, s.t.Bucket, k, minio.RemoveObjectOptions{}); err != nil {
+	if err := s.be.remove(ctx, k); err != nil {
 		return fmt.Errorf("delete test failed: %w", err)
 	}
 	return nil
@@ -154,38 +180,19 @@ func ArchiveKey(node, typ string, vmid int, t time.Time, format string, encrypte
 	return path.Join(node, typ, strconv.Itoa(vmid), name)
 }
 
-func (s *Store) partSize() uint64 {
-	mb := s.t.PartSizeMB
-	if mb <= 0 {
-		mb = 64
-	}
-	return uint64(mb) << 20
-}
-
-// Upload streams r to the bucket as a multipart upload of unknown length.
+// Upload streams r to the target (to S3 as a multipart upload of unknown length).
 func (s *Store) Upload(ctx context.Context, rel string, r io.Reader) (int64, error) {
-	info, err := s.cli.PutObject(ctx, s.t.Bucket, s.key(rel), r, -1, minio.PutObjectOptions{
-		ContentType:  "application/octet-stream",
-		PartSize:     s.partSize(),
-		StorageClass: s.t.StorageClass,
-		// Not all providers implement CRC checksums on multipart; MD5 per part is universal.
-		SendContentMd5: true,
-	})
-	if err != nil {
-		return 0, err
-	}
-	return info.Size, nil
+	return s.be.put(ctx, s.key(rel), r, -1, "application/octet-stream")
 }
 
 func (s *Store) PutManifest(ctx context.Context, m Manifest) error {
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_, err := s.cli.PutObject(ctx, s.t.Bucket, s.key(m.Key+".manifest.json"), bytes.NewReader(b), int64(len(b)),
-		minio.PutObjectOptions{ContentType: "application/json"})
+	_, err := s.be.put(ctx, s.key(m.Key+".manifest.json"), bytes.NewReader(b), int64(len(b)), "application/json")
 	return err
 }
 
 func (s *Store) GetManifest(ctx context.Context, rel string) (*Manifest, error) {
-	obj, err := s.cli.GetObject(ctx, s.t.Bucket, s.key(rel+".manifest.json"), minio.GetObjectOptions{})
+	obj, _, err := s.be.get(ctx, s.key(rel+".manifest.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -203,11 +210,12 @@ func (s *Store) List(ctx context.Context, node string) ([]Backup, error) {
 	if node != "" {
 		prefix = node + "/"
 	}
+	objs, err := s.be.list(ctx, s.key(prefix))
+	if err != nil {
+		return nil, err
+	}
 	var out []Backup
-	for obj := range s.cli.ListObjects(ctx, s.t.Bucket, minio.ListObjectsOptions{Prefix: s.key(prefix), Recursive: true}) {
-		if obj.Err != nil {
-			return nil, obj.Err
-		}
+	for _, obj := range objs {
 		b, ok := ParseKey(s.rel(obj.Key))
 		if !ok {
 			continue
@@ -220,16 +228,7 @@ func (s *Store) List(ctx context.Context, node string) ([]Backup, error) {
 }
 
 func (s *Store) Open(ctx context.Context, rel string) (io.ReadCloser, int64, error) {
-	obj, err := s.cli.GetObject(ctx, s.t.Bucket, s.key(rel), minio.GetObjectOptions{})
-	if err != nil {
-		return nil, 0, err
-	}
-	st, err := obj.Stat()
-	if err != nil {
-		obj.Close()
-		return nil, 0, err
-	}
-	return obj, st.Size, nil
+	return s.be.get(ctx, s.key(rel))
 }
 
 // Delete removes an archive and its manifest.
@@ -237,9 +236,9 @@ func (s *Store) Delete(ctx context.Context, rel string) error {
 	if _, ok := ParseKey(rel); !ok {
 		return fmt.Errorf("not a backup archive: %s", rel)
 	}
-	if err := s.cli.RemoveObject(ctx, s.t.Bucket, s.key(rel), minio.RemoveObjectOptions{}); err != nil {
+	if err := s.be.remove(ctx, s.key(rel)); err != nil {
 		return err
 	}
-	_ = s.cli.RemoveObject(ctx, s.t.Bucket, s.key(rel+".manifest.json"), minio.RemoveObjectOptions{})
+	_ = s.be.remove(ctx, s.key(rel+".manifest.json"))
 	return nil
 }

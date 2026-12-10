@@ -1,8 +1,8 @@
 import { ReactNode, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleArrowUp, Clock, ExternalLink, History, RefreshCw } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleArrowUp, Clock, Download, ExternalLink, History, RefreshCw } from 'lucide-react'
 import { api, UpdateStatus } from '../api'
 import { useMe } from '../App'
-import { ago, Callout, Card, dateTime, Spinner, until, usePoll, useToast } from '../ui'
+import { ago, bytes, Callout, Card, dateTime, Spinner, until, usePoll, useToast } from '../ui'
 
 const RESULT: Record<string, { label: string; tone: string }> = {
   'up-to-date': { label: 'Up to date', tone: 'ok' },
@@ -116,6 +116,29 @@ export default function Updates() {
             <span className="small muted">{dateTime(last.time)} ({ago(last.time)}){last.check ? ' · check only' : ''}</span>
           </div>
         ) : <div className="small muted">The updater hasn't run on this node yet{s.managed ? '' : ' (or isn’t installed)'}.</div>}
+      </Card>
+
+      <Card title="Backups before updates" flush>
+        {(s.backups || []).length === 0 ? (
+          <div className="card-body small muted">Before each update, the updater backs up Pylon's settings, jobs, history and keys on this node and keeps the newest five. None yet: the first is taken at the next update.</div>
+        ) : <>
+          <table className="table">
+            <thead><tr><th>Taken</th><th>Update</th><th>Size</th><th /></tr></thead>
+            <tbody>
+              {s.backups!.map((b) => (
+                <tr key={b.name}>
+                  <td className="small" title={dateTime(b.time)}>{ago(b.time)}</td>
+                  <td className="mono small">{b.from} → {b.to}</td>
+                  <td className="small muted">{bytes(b.size)}</td>
+                  <td className="actions">{me.rights.configure && <a className="btn sm ghost" href={`/api/updates/backups/${encodeURIComponent(b.name)}`} download><Download size={13} />Download</a>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="card-body small muted" style={{ paddingTop: 8 }}>
+            If an update doesn't start, the updater puts the old version and this data back by itself. To restore one by hand: <code>systemctl stop pylon</code>, then <code>tar -xzf &lt;file&gt; -C /var/lib/pylon</code>, then <code>systemctl start pylon</code>. They hold Pylon's secret key, so keep downloads safe.
+          </div>
+        </>}
       </Card>
 
       {s.nodes.length > 1 && (

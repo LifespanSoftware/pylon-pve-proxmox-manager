@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/pylon-ve/pylon"
@@ -19,6 +20,7 @@ import (
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/demo"
 	"github.com/pylon-ve/pylon/internal/pve"
+	"github.com/pylon-ve/pylon/internal/s3store"
 	"github.com/pylon-ve/pylon/internal/server"
 	"github.com/pylon-ve/pylon/internal/updates"
 )
@@ -133,6 +135,12 @@ func setupDemo(cs *config.Store, dataDir string) error {
 	s3addr, err := demo.StartS3("pylon-backups")
 	if err != nil {
 		return err
+	}
+	// SMB targets get a plain folder instead of a real mount, one per share.
+	s3store.MountSMB = func(_ context.Context, t config.Target) (string, error) {
+		name := strings.NewReplacer("/", "_", "\\", "_", ":", "_").Replace(strings.Trim(s3store.NormalizeShare(t.Share), "/"))
+		dir := filepath.Join(dataDir, "demo-smb", name)
+		return dir, os.MkdirAll(dir, 0o750)
 	}
 	self, _ := os.Executable()
 	return cs.Update(func(c *config.Config) error {
