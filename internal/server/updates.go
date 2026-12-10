@@ -3,10 +3,12 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
@@ -53,6 +55,13 @@ func (s *Server) updateStatus(ctx context.Context, refresh bool) map[string]any 
 		res["failed"] = f
 	}
 	res["backups"] = updates.ListBackups(s.DataDir)
+	res["versions"] = s.keptVersions()
+	if h := updates.Hold(s.DataDir); h != "" {
+		res["hold"] = h
+	}
+	if p := updates.ReadProgress(s.DataDir); p != nil {
+		res["progress"] = p
+	}
 	managed := s.Systemd != nil && s.Systemd.Managed(ctx)
 	res["managed"] = managed
 	if managed {
@@ -61,6 +70,8 @@ func (s *Server) updateStatus(ctx context.Context, refresh bool) map[string]any 
 		if t := s.Systemd.NextRun(ctx); t != nil {
 			res["nextRun"] = t
 		}
+		w := s.Systemd.When()
+		res["when"] = map[string]string{"time": w.Time, "zone": w.Zone, "describe": w.Describe(), "nodeZone": localZoneName()}
 	}
 	// Every node's version, so agents left behind show up.
 	var latestTag string
@@ -125,6 +136,121 @@ func (s *Server) setAutoUpdate(w http.ResponseWriter, r *http.Request, ss *sessi
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// keptVersion is a version kept on this node, and whether Pylon can go back to it.
+type keptVersion struct {
+	updates.Version
+	CanGoBack bool   `json:"canGoBack"`
+	Why       string `json:"why,omitempty"` // why not
+}
+
+func (s *Server) keptVersions() []keptVersion {
+	needs, why := s.Cfg.Get().Needs()
+	out := []keptVersion{}
+	for _, v := range updates.ListVersions(s.DataDir, backup.Version) {
+		k := keptVersion{Version: v, CanGoBack: true}
+		if v.Schema < needs {
+			k.CanGoBack, k.Why = false, v.Version+" can't read this Pylon's settings: "+why
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// goBack starts going back to a kept version, as user. It refuses a version
+// that can't read the settings as they are now.
+func (s *Server) goBack(ctx context.Context, version string) error {
+	switch {
+	case s.Systemd == nil || !s.Systemd.Managed(ctx):
+		return errors.New("this Pylon wasn't installed with install.sh, so it has no updater to run")
+	case s.Systemd.Running(ctx):
+		return errors.New("an update is already running")
+	}
+	for _, v := range s.keptVersions() {
+		if v.Version.Version == version {
+			if !v.CanGoBack {
+				return errors.New(v.Why)
+			}
+			return s.Systemd.Rollback(ctx, version)
+		}
+	}
+	return fmt.Errorf("%s isn't kept on this node", version)
+}
+
+// rollbackUpdate: POST /api/updates/rollback {version}, "Go back to this version".
+func (s *Server) rollbackUpdate(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in struct {
+		Version string `json:"version"`
+	}
+	if err := decode(r, &in); err != nil || in.Version == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("which version?"))
+		return
+	}
+	err := s.goBack(r.Context(), in.Version)
+	s.audit(r, ss.User, "update.rollback", backup.Version, "going back to "+in.Version, err)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// resumeUpdates: POST /api/updates/resume, after going back.
+func (s *Server) resumeUpdates(w http.ResponseWriter, r *http.Request, ss *session) {
+	var err error
+	if s.Systemd == nil || !s.Systemd.Managed(r.Context()) {
+		err = errors.New("this Pylon wasn't installed with install.sh, so it has no update timer")
+	} else {
+		err = s.Systemd.Resume(r.Context(), s.DataDir)
+	}
+	s.audit(r, ss.User, "update.auto", "", "automatic updates resumed after going back", err)
+	if err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// setUpdateTime: PUT /api/updates/schedule {time, zone}.
+func (s *Server) setUpdateTime(w http.ResponseWriter, r *http.Request, ss *session) {
+	var in updates.When
+	if err := decode(r, &in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if in.Zone == localZoneName() {
+		in.Zone = "" // the node's own zone: follow it if it changes
+	}
+	var err error
+	detail := in.Describe()
+	if s.Systemd == nil || !s.Systemd.Managed(r.Context()) {
+		err = errors.New("this Pylon wasn't installed with install.sh, so it has no update timer")
+	} else {
+		detail = s.Systemd.When().Describe() + " → " + detail
+		if err = s.Systemd.SetWhen(r.Context(), in); err == nil {
+			d := in.Describe()
+			s.kbRemember("preference", "Pylon's automatic updates should run "+strings.ToLower(d[:1])+d[1:]+".", "updates")
+		}
+	}
+	s.audit(r, ss.User, "update.time", "", detail, err)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// updateProgress: GET /api/updates/progress, polled while an update runs.
+func (s *Server) updateProgress(w http.ResponseWriter, r *http.Request, _ *session) {
+	res := map[string]any{"version": backup.Version}
+	if p := updates.ReadProgress(s.DataDir); p != nil {
+		res["progress"] = p
+	}
+	if s.Systemd != nil {
+		res["running"] = s.Systemd.Running(r.Context())
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // noteUpdateState puts a failed or rolled-back update in the error log, once.

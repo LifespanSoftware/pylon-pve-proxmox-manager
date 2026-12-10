@@ -128,5 +128,14 @@ func secretFields(c *Config, fn func(field string, v *string) error) error {
 			return err
 		}
 	}
+	if err := fn("email.password", &c.Email.Password); err != nil {
+		return err
+	}
+	if err := fn("alerts.ntfyToken", &c.Alerts.NtfyToken); err != nil {
+		return err
+	}
+	if err := fn("knowledgeBank.key", &c.KnowledgeBank.Key); err != nil {
+		return err
+	}
 	return fn("hostBackup.encryptPassphrase", &c.HostBackup.EncryptPassphrase)
 }

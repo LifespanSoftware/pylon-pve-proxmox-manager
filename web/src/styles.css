@@ -334,3 +334,44 @@ textarea.input { height: auto; padding: 9px 11px; resize: vertical; font-family:
 .attention-item:hover:not(:disabled) { background: var(--bg-hover); }
 .attention-item:disabled { cursor: default; }
 .attention-item > svg { flex: none; margin-top: 2px; }
+
+/* ---------- alerts bell ---------- */
+.bell { position: relative; }
+.bell > .btn { position: relative; }
+.bell-dot { position: absolute; top: 2px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; background: var(--err); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; }
+.bell-panel { position: absolute; right: 0; top: calc(100% + 6px); width: min(400px, calc(100vw - 32px)); background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-lg); z-index: 50; display: flex; flex-direction: column; max-height: min(560px, 80vh); }
+.bell-head, .bell-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.bell-head { border-bottom: 1px solid var(--border); }
+.bell-foot { border-top: 1px solid var(--border); }
+.bell-list { overflow-y: auto; }
+.bell-item { display: flex; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 10px 14px; cursor: pointer; color: var(--text); border-bottom: 1px solid var(--border); font: inherit; }
+.bell-item:hover { background: var(--bg-hover); }
+.bell-item.unread { background: var(--accent-soft); }
+.bell-item.unread:hover { background: var(--bg-hover); }
+.bell-title { display: block; font-weight: 600; font-size: 13px; }
+.bell-detail { display: block; font-size: 12.5px; color: var(--text-2); margin-top: 2px; overflow-wrap: anywhere; }
+.bell-meta { display: block; font-size: 11.5px; color: var(--text-3); margin-top: 3px; }
+
+/* ---------- update progress ---------- */
+.steps { display: flex; flex-direction: column; gap: 6px; margin: 4px 0; padding: 0; list-style: none; }
+.steps li { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); }
+.steps li.done { color: var(--text-2); }
+.steps li.now { color: var(--text); font-weight: 600; }
+.steps li.failed { color: var(--err); font-weight: 600; }
+.progress { height: 8px; border-radius: 99px; background: var(--bg-sunken); overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); border-radius: 99px; transition: width .4s ease; }
+.progress.ok > div { background: var(--ok); }
+.progress.err > div { background: var(--err); }
+.logbox { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; background: var(--bg-sunken); border-radius: 8px; padding: 10px 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+
+/* ---------- checklist ---------- */
+.check-line { display: flex; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--border); align-items: flex-start; }
+.check-line:last-child { border-bottom: 0; }
+.check-line .check-text { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.55; }
+.check-line .check-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.check-line .check-state { flex: none; padding-top: 2px; }
+.check-line .check-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.check-actions { display: flex; gap: 6px; flex: none; }
+@media (max-width: 720px) {
+  .check-line { flex-direction: column; }
+}

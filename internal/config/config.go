@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 type PVE struct {
@@ -138,8 +139,62 @@ type Config struct {
 	// Connector lets Claude (or another MCP client) read Pylon and ask for
 	// changes, over /mcp with OAuth.
 	Connector Connector `json:"connector"`
+	// Email is the SMTP server Pylon sends mail through (alerts, invites).
+	Email Email `json:"email"`
+	// Alerts says where new problems are sent besides the bell in Pylon.
+	Alerts Alerts `json:"alerts"`
+	// KnowledgeBank is the owner's Knowledge Bank hub, for feedback and
+	// lasting facts. KNOWLEDGE_BANK_URL and KNOWLEDGE_BANK_KEY override it.
+	KnowledgeBank KnowledgeBank `json:"knowledgeBank"`
+	// Features switches parts of Pylon on or off (see server.Features);
+	// a feature not listed has its default.
+	Features map[string]bool `json:"features,omitempty"`
+	// Maintenance keeps everyone but admins out of Pylon, with a message.
+	Maintenance Maintenance `json:"maintenance"`
 	// SessionSecret signs session cookies.
 	SessionSecret string `json:"sessionSecret"`
+}
+
+// Email: an SMTP server. Security is "starttls" (port 587), "tls" (465) or
+// "none" (a relay on the local network).
+type Email struct {
+	Host     string `json:"host,omitempty"`
+	Port     int    `json:"port,omitempty"`
+	Security string `json:"security,omitempty"`
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
+	From     string `json:"from,omitempty"`
+	// SkipVerify accepts any certificate (a relay with a self-signed one).
+	SkipVerify bool `json:"skipVerify,omitempty"`
+}
+
+// Configured: there's enough to send mail.
+func (e Email) Configured() bool { return e.Host != "" && e.From != "" }
+
+// Alerts: new problems always go to the bell; these send them on as well.
+type Alerts struct {
+	// Email sends each alert to these addresses (needs Email set up).
+	Email   bool     `json:"email"`
+	EmailTo []string `json:"emailTo,omitempty"`
+	// Ntfy posts each alert to an ntfy topic URL, e.g. https://ntfy.sh/my-pylon,
+	// which the ntfy app shows as a push notification.
+	NtfyURL   string `json:"ntfyUrl,omitempty"`
+	NtfyToken string `json:"ntfyToken,omitempty"`
+	// Warnings sends warnings too (partial backups, storage over 90%);
+	// otherwise only failures go out. The bell shows both.
+	Warnings bool `json:"warnings,omitempty"`
+}
+
+type KnowledgeBank struct {
+	URL string `json:"url,omitempty"`
+	Key string `json:"key,omitempty"`
+}
+
+type Maintenance struct {
+	Enabled bool      `json:"enabled"`
+	Message string    `json:"message,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
+	By      string    `json:"by,omitempty"`
 }
 
 // AgeRule deletes files older than Days, when Enabled.

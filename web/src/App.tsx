@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, Bot, Bug, CalendarClock, ChevronRight, CloudUpload, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
-import { api, Me, Resource, setUnauthorizedHandler, pve, UpdateStatus } from './api'
+import { Activity, ArchiveRestore, Bot, Bug, CalendarClock, ChevronRight, ClipboardCheck, CloudUpload, Construction, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, RefreshCw, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { api, featureOn, Me, Resource, setMaintenanceHandler, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -22,9 +22,15 @@ import Connector from './pages/Connector'
 import Connect from './pages/Connect'
 import Errors from './pages/Errors'
 import Scheduled from './pages/Scheduled'
+import Checklist from './pages/Checklist'
+import Invite from './pages/Invite'
+import Bell from './Bell'
 
 export const MeCtx = createContext<Me>({ user: '', admin: false, rights: { backup: false, restore: false, configure: false, audit: false, users: false }, role: '', privileges: [], node: '', version: '', demo: false })
 export const useMe = () => useContext(MeCtx)
+/** Re-reads /api/me, after a change to features or maintenance mode. */
+export const RefreshMeCtx = createContext<() => void>(() => {})
+export const useRefreshMe = () => useContext(RefreshMeCtx)
 
 /** Cluster resources are shared by most pages; poll once at the top. */
 export const ResCtx = createContext<{ resources: Resource[]; reload: () => void }>({ resources: [], reload: () => {} })
@@ -82,39 +88,68 @@ const NAV = [
   { id: 'backups', label: 'Backups', icon: CloudUpload },
   { id: 'backups/snapshots', label: 'Restore', icon: ArchiveRestore },
   { id: 'backups/history', label: 'Backup history', icon: ListChecks },
-  { id: 'library', label: 'ISO library', icon: Disc3 },
+  { id: 'library', label: 'ISO library', icon: Disc3, feature: 'library' },
   { id: 'hostconfig', label: 'Host config', icon: ServerCog },
   { section: 'System' },
   { id: 'users', label: 'Users', icon: UsersIcon, right: 'users' },
   { id: 'audit', label: 'Audit log', icon: ScrollText, right: 'audit' },
   { id: 'errors', label: 'Errors', icon: Bug, right: 'audit', count: 'errors' },
   { id: 'scheduled', label: 'Scheduled jobs', icon: CalendarClock },
-  { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure' },
+  { id: 'cleanup', label: 'Host cleanup', icon: Eraser, right: 'configure', feature: 'cleanup' },
   { id: 'connector', label: 'Claude connector', icon: Bot, right: 'configure' },
   { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   { id: 'changelog', label: 'Changelog', icon: History },
+  { id: 'checklist', label: 'Checklist', icon: ClipboardCheck },
   { id: 'settings', label: 'Settings', icon: Cog },
 ] as const
 
-const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog', connector: 'Claude connector', connect: 'Connect Claude', errors: 'Errors', scheduled: 'Scheduled jobs' }
+const TITLES: Record<string, string> = { dashboard: 'Overview', guests: 'Virtual machines', storage: 'Storage', tasks: 'Tasks', backups: 'Backups', settings: 'Settings', audit: 'Audit log', users: 'Users', nodes: 'Nodes', updates: 'Updates', cleanup: 'Host cleanup', network: 'Network', library: 'ISO & template library', hostconfig: 'Host config backup', changelog: 'Changelog', connector: 'Claude connector', connect: 'Connect Claude', errors: 'Errors', scheduled: 'Scheduled jobs', checklist: 'Daily checklist' }
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
+  const [maintenance, setMaintenance] = useState('')
   const [route, go] = useRoute()
   const [theme, toggleTheme] = useTheme()
 
   useEffect(() => {
     setUnauthorizedHandler(() => setMe(null))
+    setMaintenanceHandler((msg) => setMaintenance(msg))
     api<Me>('/api/me').then(setMe).catch(() => setMe(null))
   }, [])
+  const logout = async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); setMaintenance(''); setMe(null) }
 
+  // An invite link works signed in or not.
+  if (route[0] === 'invite' && route[1]) return <Invite token={route[1]} />
+  if (maintenance) return <MaintenanceScreen message={maintenance} onLogout={logout} onRetry={() => { setMaintenance(''); api<Me>('/api/me').then(setMe).catch(() => {}) }} />
   if (me === undefined) return <div style={{ display: 'grid', placeItems: 'center', height: '100%' }}><Spinner /></div>
   if (me === null) return <Login onLogin={() => api<Me>('/api/me').then(setMe)} />
 
   return (
     <MeCtx.Provider value={me}>
-      <Shell route={route} go={go} theme={theme} toggleTheme={toggleTheme} onLogout={async () => { await api('/api/logout', { method: 'POST' }); setMe(null) }} />
+      <RefreshMeCtx.Provider value={() => { api<Me>('/api/me').then(setMe).catch(() => {}) }}>
+        <Shell route={route} go={go} theme={theme} toggleTheme={toggleTheme} onLogout={logout} />
+      </RefreshMeCtx.Provider>
     </MeCtx.Provider>
+  )
+}
+
+/** What non-admins see while an admin has Pylon in maintenance mode. */
+function MaintenanceScreen({ message, onLogout, onRetry }: { message: string; onLogout: () => void; onRetry: () => void }) {
+  return (
+    <div style={{ display: 'grid', placeItems: 'center', minHeight: '100%', padding: 16, background: 'var(--bg)' }}>
+      <div className="card" style={{ maxWidth: 480, width: '100%', padding: 28 }}>
+        <div className="stack" style={{ gap: 14 }}>
+          <Construction size={28} color="var(--warn)" />
+          <h1 style={{ fontSize: 20, margin: 0 }}>Pylon is in maintenance</h1>
+          <p style={{ margin: 0 }}>{message}</p>
+          <p className="small muted" style={{ margin: 0 }}>Backups keep running on their schedules. Only administrators can use Pylon until the maintenance is over.</p>
+          <div className="row">
+            <button className="btn primary" onClick={onRetry}><RefreshCw size={15} />Try again</button>
+            <button className="btn" onClick={onLogout}><LogOut size={15} />Sign out</button>
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -140,21 +175,22 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
     case 'guests': body = <Guests selected={route[1]} go={go} />; break
     case 'storage': body = <Storage />; break
     case 'network': body = <NetworkPage />; break
-    case 'library': body = <Library go={go} />; break
+    case 'library': body = featureOn(me, 'library') ? <Library go={go} /> : <Dashboard go={go} />; break
     case 'hostconfig': body = <HostConfig go={go} />; break
     case 'tasks': body = <Tasks />; break
     case 'backups': body = <Backups tab={route[1] || 'jobs'} go={go} />; break
-    case 'settings': body = <Settings />; break
+    case 'settings': body = <Settings tab={route[1] || 'general'} go={go} />; break
     case 'nodes': body = <Nodes />; break
     case 'updates': body = <Updates />; break
     case 'changelog': body = <Changelog />; break
     case 'connector': body = me.rights.configure ? <Connector /> : <Dashboard go={go} />; break
     case 'connect': body = <Connect id={route[1] || ''} />; break
-    case 'cleanup': body = me.rights.configure ? <Cleanup /> : <Dashboard go={go} />; break
+    case 'cleanup': body = me.rights.configure && featureOn(me, 'cleanup') ? <Cleanup /> : <Dashboard go={go} />; break
     case 'users': body = me.rights.users ? <Users /> : <Dashboard go={go} />; break
     case 'audit': body = me.rights.audit ? <Audit /> : <Dashboard go={go} />; break
     case 'errors': body = me.rights.audit ? <Errors /> : <Dashboard go={go} />; break
     case 'scheduled': body = <Scheduled go={go} />; break
+    case 'checklist': body = <Checklist />; break
     default: body = <Dashboard go={go} />
   }
 
@@ -167,7 +203,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             <div>Pylon<small>for Proxmox VE</small></div>
           </div>
           <div className="nav-scroll">
-          {NAV.filter((n) => !('right' in n) || me.rights[n.right]).map((n, i) =>
+          {NAV.filter((n) => (!('right' in n) || me.rights[n.right]) && (!('feature' in n) || featureOn(me, n.feature))).map((n, i) =>
             'section' in n ? (
               <div className="nav-section" key={i}>{n.section}</div>
             ) : (
@@ -209,8 +245,15 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             )}
             {upd.data?.running && <span className="badge info"><Spinner />Updating Pylon…</span>}
             {res.error && <span className="badge err">Proxmox unreachable</span>}
+            <Bell go={go} />
             {(() => { const n = resources.filter((r) => r.type === 'node' && r.status === 'online').length; return <span className="badge"><span className="dot ok" />{n} node{n === 1 ? '' : 's'} online</span> })()}
           </header>
+          {me.maintenance && (
+            <div className="callout warn" style={{ margin: '12px 24px 0', alignItems: 'center' }}>
+              <Construction size={17} color="var(--warn)" />
+              <div style={{ flex: 1 }}><b>Maintenance mode is on.</b> Only administrators can use Pylon. <a href="#/settings/features">Turn it off</a></div>
+            </div>
+          )}
           {justUpdated.show && page !== 'updates' && page !== 'changelog' && (
             <div className="callout info" style={{ margin: '12px 24px 0', alignItems: 'center' }}>
               <PartyPopper size={17} color="var(--info)" />

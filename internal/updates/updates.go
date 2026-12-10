@@ -151,7 +151,7 @@ func Newer(current, candidate string) bool {
 // State is what pylon-update wrote about its last run (update-state.json).
 type State struct {
 	Time    time.Time `json:"time"`
-	Result  string    `json:"result"` // up-to-date | available | busy | skipped | updated | rolled-back | error
+	Result  string    `json:"result"` // up-to-date | available | busy | skipped | updated | rolled-back | went-back | error
 	Current string    `json:"current"`
 	Latest  string    `json:"latest"`
 	Message string    `json:"message"`
@@ -181,6 +181,8 @@ type Systemd struct {
 	Exec func(ctx context.Context, name string, args ...string) (string, error)
 	// Updater is the pylon-update script.
 	Updater string
+	// UnitDir is where systemd units live (/etc/systemd/system); tests swap it.
+	UnitDir string
 }
 
 func NewSystemd() *Systemd {
@@ -300,3 +302,5 @@ func BackupPath(dataDir, name string) string {
 	}
 	return filepath.Join(BackupDir(dataDir), name)
 }
+
+func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }

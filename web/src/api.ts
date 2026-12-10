@@ -9,6 +9,12 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn
 }
 
+/** Called when Pylon answers that it's in maintenance mode (for non-admins). */
+export let onMaintenance: (message: string) => void = () => {}
+export function setMaintenanceHandler(fn: (message: string) => void) {
+  onMaintenance = fn
+}
+
 export async function api<T = any>(path: string, opts: { method?: string; body?: any; form?: Record<string, any> } = {}): Promise<T> {
   const headers: Record<string, string> = { 'X-Pylon': '1' }
   let body: BodyInit | undefined
@@ -30,6 +36,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     /* not json */
   }
   if (res.status === 401 && !path.startsWith('/api/login')) onUnauthorized()
+  if (res.status === 503 && json?.maintenance && !path.startsWith('/api/login')) onMaintenance(json.error)
   if (!res.ok) {
     const msg = json?.error || json?.message || (json?.errors ? Object.values(json.errors).join('; ') : '') || res.statusText
     throw new ApiError(res.status, String(msg).trim(), json)
@@ -49,7 +56,11 @@ export interface Me {
   user: string; admin: boolean; rights: Rights; role: string; node: string; version: string; demo: boolean
   host?: string; customDomain?: boolean; rootBlockedHere?: boolean; isRoot?: boolean
   privileges: { Right: keyof Rights; Privilege: string; Label: string }[]
+  features?: Record<string, boolean>; maintenance?: boolean; sessionId?: string
 }
+
+/** A feature is on unless the server says it's switched off. */
+export const featureOn = (me: Me, id: string) => me.features?.[id] !== false
 
 export interface NodeInfo {
   node: string; online: boolean; role: 'hub' | 'agent' | 'none'; agentId?: string; connected?: boolean; version?: string
@@ -62,6 +73,13 @@ export interface UpdateStatus {
   failed?: string; managed: boolean; autoUpdate?: boolean; running?: boolean; nextRun?: string
   nodes: { node: string; role: 'hub' | 'agent'; version?: string; behind: boolean }[]
   backups?: { name: string; time: string; from: string; to: string; size: number }[]
+  versions?: KeptVersion[]; hold?: string; progress?: UpdateProgress
+  when?: { time: string; zone: string; describe: string; nodeZone: string }
+}
+export interface KeptVersion { version: string; schema: number; kept: string; size: number; canGoBack: boolean; why?: string }
+export interface UpdateProgress {
+  action: 'update' | 'rollback'; from: string; to: string; started: string; updated: string
+  step: string; percent: number; done: boolean; ok: boolean; message?: string; log?: string[]
 }
 export interface PylonRole { id: string; label: string; pveRole: string; help: string }
 export interface UserAccount {
@@ -153,3 +171,17 @@ export interface SharePlan { node: string; storage: string; shared: boolean; nam
 export interface ShareResult { nodes: string[]; plan: SharePlan[]; skipped: { name: string; node?: string; why: string }[] }
 export interface Dupe { volid: string; kind: string; name: string; size: number; shared: string; used?: string; error?: string; done: boolean }
 export interface AttentionItem { id: string; level: 'err' | 'warn'; title: string; detail?: string; link?: string }
+
+export interface SessionInfo { id: string; user: string; device: string; remote?: string; created: string; lastSeen: string; current: boolean }
+export interface Alert { id: string; key: string; time: string; level: 'err' | 'warn' | 'info'; title: string; detail?: string; link?: string; read: boolean; count?: number; sent?: string[]; failed?: string }
+export interface AlertSettings { email: boolean; emailTo?: string[]; ntfyUrl?: string; ntfyToken?: string; warnings?: boolean; hasNtfyToken?: boolean; emailReady?: boolean }
+export interface EmailSettings { host?: string; port?: number; security?: 'starttls' | 'tls' | 'none'; username?: string; password?: string; from?: string; skipVerify?: boolean; hasPassword?: boolean }
+export interface Feature { id: string; label: string; help: string; default: boolean; on: boolean }
+export interface Maintenance { enabled: boolean; message?: string; since?: string; by?: string }
+export interface KBStatus { url: string; hasKey: boolean; from: 'environment' | 'settings'; configured: boolean; savedUrl?: string; savedHasKey?: boolean }
+export interface Invite { id: string; userid: string; email: string; role: string; by: string; created: string; expires: string; accepted?: string; status: 'waiting' | 'accepted' | 'cancelled' | 'expired' }
+
+export interface CheckMark { mark: 'pass' | 'fail'; note?: string; by: string; text: string; at: string }
+export interface CheckRun { ok: boolean; pending?: boolean; message: string; at: string; ms: number }
+export interface CheckDef { itemId: string; spec: any; covers: 'all' | 'part'; byHand?: string; savedBy: string; at: string; last?: CheckRun }
+export interface ChecklistLine { id: string; version: string; n: number; text: string; mark?: CheckMark; claude?: CheckMark; check?: CheckDef; state: 'pass' | 'fail' | 'open'; changed?: boolean }

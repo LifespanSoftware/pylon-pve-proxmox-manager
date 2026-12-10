@@ -52,12 +52,11 @@ schedule, check it starts (or that its disks attach), then delete it. This is
 the only real proof that a backup works. It needs a "sandbox" storage and VMID
 range in Settings, and it must never touch real guests.
 
-### Notifications · S–M
-Pylon currently reports failures only in its own UI. Add the PVE notification
-system (so failures go wherever PVE already sends mail or webhooks), plus
-direct email, webhook, ntfy and Gotify. Report failed runs, partial runs, a
-job that hasn't succeeded in N days, a target that's unreachable, and a token
-that can't see guests. This is the admin standard's "Alerts" item.
+### Notifications · S
+The alerts bell, email and ntfy are done (unreleased). Still to add: the PVE
+notification system (so failures go wherever PVE already sends mail or
+webhooks), a plain webhook and Gotify, and "a job that hasn't succeeded in N
+days".
 
 ### Pick the part size automatically · S
 Today the default 64 MiB part size caps a single backup at about 625 GiB
@@ -75,69 +74,26 @@ creates, disables and removes Proxmox accounts and resets their passwords, so
 it covers the standard's users page, block and password reset; invites don't
 apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
-### Core
+### Done (unreleased)
 
-Done (unreleased): error log with Resolve, local folder and SMB share targets,
-two-step sign-in, the scheduled jobs page, and a backup before every update.
-Still to do:
+Everything in the standard that applies to Pylon: error log with Resolve,
+local folder and SMB share targets, two-step sign-in, the scheduled jobs
+page, a backup before every update, kept versions with "Go back to this
+version", update steps and progress with a reload, the update time and time
+zone on the Updates page, `request_update` and `request_rollback`, the daily
+Try-it checklist, Knowledge Bank feedback and facts, signed-in devices, the
+alerts bell with email and ntfy, SMTP email settings, invite by email,
+feature flags and maintenance mode.
+
+### Still to do
 
 - **Read-only API key for the Knowledge Bank (S):** a key the bank can use to
   show Pylon's backup health on its Proxmox page, without the OAuth connector.
-- **Daily checklist (M):** each release section in `CHANGELOG.md` ends with
-  `### Try it` lines; Pylon shows them with Pass/Fail, and the connector's
-  `checklist` and `save_check` read and test them. Copy Knowledge Bank
-  (`src/checklist.ts`) or Marquee (`src/checks.js`).
-- **Knowledge Bank (S):** send feedback and lasting facts to the bank with
-  Pylon's own hub key (`KNOWLEDGE_BANK_URL`, `KNOWLEDGE_BANK_KEY`). Copy
-  Marquee (`src/knowledgebank.js`) or LoopyKin
-  (`server/utils/knowledge-bank.ts`).
-
-### Standard
-
-- **Sessions (S):** a list of signed-in devices and "sign out other devices".
-  Builds on persistent sessions (0.4.0). Copy DueBright
-  (`src/pages/AdminSecurity.tsx`).
-- **Alerts:** a bell in Pylon plus email or push for new errors, failed
-  backups and full disks. Covered by "Notifications", already planned under
-  "Now"; add the in-app bell. Copy Knowledge Bank (`src/notify.ts`).
-- **Email settings (S):** SMTP set in Settings, stored encrypted, with a test
-  email; Notifications' direct email uses it. Copy CMS
-  (`src/pages/AdminMailSettings.tsx`).
-
-### Optional
-
-- **Feature flags (S):** switch features on or off without a release. Copy
-  DueBright.
-- **Maintenance mode (S):** admins still get in; everyone else sees a message.
-  Copy DueBright.
-
-### App updates
-
-Pylon already has most of this: the Updates page (`web/src/pages/Updates.tsx`)
-checks and installs, automatic updates are on by default (`pylon-update.timer`,
-05:15), a failed start rolls back by itself and skips that version, and it waits
-while a backup or restore runs, and it backs up Pylon's data first (keeping
-the newest five, and putting it back on a failed start). Still missing:
-
-- **App updates: update time on the Updates page (S):** only the on/off switch is on the
-  Updates page; the time is fixed in `deploy/pylon-update.timer`. Let an admin
-  set the time (and time zone) there. Copy DueBright or Mileage Tracker.
-- **App updates: Go back to this version (M):** today only `pylon.prev` is kept,
-  for the automatic go-back. Keep at least the last 3 binaries and list them on
-  the Updates page, each with "Go back to this version" (the shell already has
-  `pylon-update --version`). Going back holds automatic updates until an admin
-  resumes them, and refuses a version that can't read the current config. Copy
-  Knowledge Bank (`src/sysupdate.ts`, Overview → Updates → Versions).
-- **App updates: show the update working (S):** the page polls every 10
-  seconds and shows the last result afterwards. While it installs (or goes
-  back), show each step with a progress bar, then "Restarting… this page
-  reconnects by itself", reload when the new version answers, and end with a
-  clear success or failure message and the log. Copy DueBright
-  (`src/components/admin/AppUpdates.tsx`).
-- **App updates: Claude can request updates (S):** `app_status` already shows
-  the last update check; add `request_update` and `request_rollback` beside
-  the other `request_*` tools, waiting for an admin's approval like them. Copy
-  Mileage Tracker (`server/src/connector.js`).
+- **Browser checks for the checklist (M):** Pylon's automatic checks are
+  read-only API requests and status values. Lines that need clicking through
+  the UI (like Knowledge Bank's flows in a throwaway copy) stay "by hand".
+- **More alert channels (S):** the PVE notification system, webhooks and
+  Gotify (see Notifications); email and ntfy are done.
 
 ## Next: multiple nodes and clusters
 

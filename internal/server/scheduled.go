@@ -125,6 +125,8 @@ const (
 	schedUpdate     = "update"
 	schedSessions   = "sessions"
 	schedTargets    = "targets"
+	schedAlerts     = "alerts"
+	schedChecklist  = "checklist"
 )
 
 func (s *Server) scheduledJobs(ctx context.Context) []scheduledJob {
@@ -204,9 +206,13 @@ func (s *Server) scheduledJobs(ctx context.Context) []scheduledJob {
 		out = append(out, cl)
 	}
 
-	up := scheduledJob{ID: schedUpdate, Name: "Pylon updates", Kind: "update", When: "Daily between 05:15 and 06:00", Link: "updates", Right: "configure"}
+	up := scheduledJob{ID: schedUpdate, Name: "Pylon updates", Kind: "update", When: (updates.When{Time: updates.DefaultTime}).Describe(), Link: "updates", Right: "configure"}
 	if s.Systemd != nil && s.Systemd.Managed(ctx) {
 		up.CanRun = true
+		up.When = s.Systemd.When().Describe()
+		if h := updates.Hold(s.DataDir); h != "" {
+			up.Note = "Paused after going back to " + h + ": resume them on the Updates page."
+		}
 		up.Enabled = s.Systemd.TimerEnabled(ctx)
 		if up.Enabled {
 			up.Next = s.Systemd.NextRun(ctx)
@@ -223,10 +229,29 @@ func (s *Server) scheduledJobs(ctx context.Context) []scheduledJob {
 	out = append(out, up)
 
 	if len(cfg.Targets) > 0 {
-		tc := scheduledJob{ID: schedTargets, Name: "Target checks", Kind: "housekeeping", When: "Every 10 minutes while the Overview is open",
+		tc := scheduledJob{ID: schedTargets, Name: "Target checks", Kind: "housekeeping", When: "Every 10 minutes",
 			Enabled: true, Link: "backups/targets", Right: "configure", CanRun: true, Last: s.chores.get(schedTargets)}
 		out = append(out, tc)
 	}
+	al := scheduledJob{ID: schedAlerts, Name: "Alert check", Kind: "housekeeping", When: "Every 10 minutes",
+		Enabled: true, Link: "settings", Right: "configure", CanRun: true, Last: s.chores.get(schedAlerts),
+		Note: "Looks for full storage, offline nodes and agents, overdue jobs and failed checks, and alerts on new ones."}
+	if al.Last != nil {
+		n := al.Last.Started.Add(alertSweep)
+		al.Next = &n
+	}
+	out = append(out, al)
+	n := 0
+	if s.checks != nil {
+		s.checks.mu.Lock()
+		n = len(s.checks.Checks)
+		s.checks.mu.Unlock()
+	}
+	next := nextChecklistRun(time.Now())
+	ck := scheduledJob{ID: schedChecklist, Name: "Daily checklist", Kind: "housekeeping", When: "Daily at 07:00",
+		Enabled: true, Next: &next, Link: "checklist", Right: "configure", CanRun: true, Last: s.chores.get(schedChecklist),
+		Note: plural(n, "automatic check") + " on the Try it lines from the changelog."}
+	out = append(out, ck)
 	ses := scheduledJob{ID: schedSessions, Name: "Sign-out of idle sessions", Kind: "housekeeping", When: "Every 5 minutes",
 		Enabled: true, Right: "configure", CanRun: true, Last: s.chores.get(schedSessions)}
 	if ses.Last != nil {
@@ -377,6 +402,26 @@ func (s *Server) startScheduled(ctx context.Context, id string, auth pve.Auth, u
 	case id == schedTargets:
 		n := s.checkTargetsNow(ctx)
 		return "", plural(n, "target") + " checked", nil
+	case id == schedAlerts:
+		started := time.Now()
+		s.sweepAlerts(ctx)
+		s.chores.record(schedAlerts, started, nil, "")
+		return "", "", nil
+	case id == schedChecklist:
+		started := time.Now()
+		res := s.runChecks(ctx, "")
+		failed := 0
+		for _, r := range res {
+			if !r.OK && !r.Pending {
+				failed++
+			}
+		}
+		var err error
+		if failed > 0 {
+			err = fmt.Errorf("%d of %d automatic checks failed", failed, len(res))
+		}
+		s.chores.record(schedChecklist, started, err, plural(len(res), "automatic check")+" run")
+		return "", plural(len(res), "automatic check") + " run", nil
 	}
 	return "", "", errors.New("no such scheduled job")
 }

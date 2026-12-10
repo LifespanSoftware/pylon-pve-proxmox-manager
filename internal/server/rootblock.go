@@ -125,7 +125,11 @@ const rootBlockedMsg = "root@pam can't sign in on this address. Sign in with you
 
 // loginInfo tells the sign-in page whether root is refused here.
 func (s *Server) loginInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"rootBlocked": s.rootBlockedHere(r), "host": requestHost(r)})
+	res := map[string]any{"rootBlocked": s.rootBlockedHere(r), "host": requestHost(r)}
+	if m := s.Cfg.Get().Maintenance; m.Enabled {
+		res["maintenance"] = map[string]any{"message": maintenanceMessage(m), "since": m.Since}
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func allowed(b bool) string {

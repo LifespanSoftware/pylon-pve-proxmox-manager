@@ -80,6 +80,10 @@ PYLON_HEALTH_URL="https://127.0.0.1:8443/"
 
 # Install updates from a fork instead:
 # PYLON_REPO="LifespanSoftware/pylon-pve-proxmox-manager"
+
+# Knowledge Bank (optional; can also be set in Settings -> Knowledge Bank):
+# KNOWLEDGE_BANK_URL="https://bank.example.com"
+# KNOWLEDGE_BANK_KEY="kb_pylon_..."
 CONF
 fi
 
