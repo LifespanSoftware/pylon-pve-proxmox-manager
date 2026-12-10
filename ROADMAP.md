@@ -53,7 +53,7 @@ the only real proof that a backup works. It needs a "sandbox" storage and VMID
 range in Settings, and it must never touch real guests.
 
 ### Notifications · S
-The alerts bell, email and ntfy are done (unreleased). Still to add: the PVE
+The alerts bell, email and ntfy are done (0.8.0). Still to add: the PVE
 notification system (so failures go wherever PVE already sends mail or
 webhooks), a plain webhook and Gotify, and "a job that hasn't succeeded in N
 days".
@@ -74,7 +74,7 @@ creates, disables and removes Proxmox accounts and resets their passwords, so
 it covers the standard's users page, block and password reset; invites don't
 apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
-### Done (unreleased)
+### Done (0.8.0)
 
 Everything in the standard that applies to Pylon: error log with Resolve,
 local folder and SMB share targets, two-step sign-in, the scheduled jobs

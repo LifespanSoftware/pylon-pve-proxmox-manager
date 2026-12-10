@@ -191,8 +191,8 @@ function VersionsCard({ s, onGoBack }: { s: UpdateStatus; onGoBack: (v: KeptVers
 export default function Updates() {
   const me = useMe()
   const toast = useToast()
-  const [refresh, setRefresh] = useState(0)
-  const st = usePoll(() => api<UpdateStatus>('/api/updates' + (refresh ? '?refresh=1' : '')), 10000, [refresh])
+  const st = usePoll(() => api<UpdateStatus>('/api/updates'), 10000)
+  const [checking, setChecking] = useState(false)
   const [busy, setBusy] = useState(false)
   const [watching, setWatching] = useState(false)
   const [goBack, setGoBack] = useState<KeptVersion | null>(null)
@@ -206,6 +206,18 @@ export default function Updates() {
       await api('/api/updates/run', { body: { force } })
       setWatching(true)
     } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+  }
+  // Asks GitHub once (the 10-second poll uses the cached answer) and says what it found.
+  const checkNow = async () => {
+    setChecking(true)
+    try {
+      const r = await api<UpdateStatus>('/api/updates?refresh=1')
+      st.setData(r)
+      if (r.latestError) toast('err', r.latestError)
+      else if (r.updateAvailable) toast('ok', `${r.latest!.tag} is available`)
+      else if (!r.release) toast('info', `Latest release is ${r.latest?.tag || 'unknown'}; this development build isn't compared with it`)
+      else toast('ok', `Up to date: ${r.latest?.tag || r.current} is the latest release`)
+    } catch (e: any) { toast('err', e.message) } finally { setChecking(false) }
   }
   const resume = async () => {
     try { await api('/api/updates/resume', { method: 'POST' }); toast('ok', 'Automatic updates resumed'); st.reload() } catch (e: any) { toast('err', e.message) }
@@ -223,7 +235,7 @@ export default function Updates() {
     <div className="stack" style={{ maxWidth: 900 }}>
       <div className="page-head">
         <div><h1>Updates</h1><p>Pylon {s.current} on {me.node}</p></div>
-        <div className="row"><a className="btn" href="#/changelog"><History size={15} />Changelog</a><button className="btn" onClick={() => setRefresh((n) => n + 1)}><RefreshCw size={15} />Check now</button></div>
+        <div className="row"><a className="btn" href="#/changelog"><History size={15} />Changelog</a><button className="btn" disabled={checking} onClick={checkNow}>{checking ? <Spinner /> : <RefreshCw size={15} />}Check now</button></div>
       </div>
 
       {!s.release && <Callout tone="info">This is a development build ({s.current}), so it isn't compared with releases or updated automatically.</Callout>}
