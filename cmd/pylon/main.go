@@ -32,7 +32,27 @@ func main() {
 		os.Exit(demo.FakeVzdump(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "version" {
+		// --schema: the newest config layout this build reads (pylon-update
+		// keeps it with each version it keeps, to refuse going back too far).
+		if len(os.Args) > 2 && os.Args[2] == "--schema" {
+			fmt.Println(config.Schema)
+			return
+		}
 		fmt.Println("pylon", version)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "config-needs" {
+		// The oldest config layout a Pylon must read to use this data dir.
+		dir := "/var/lib/pylon"
+		if len(os.Args) > 2 {
+			dir = os.Args[2]
+		}
+		n, why, err := config.NeedsFile(filepath.Join(dir, "config.json"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Println(n, why)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "agent" {
@@ -96,6 +116,8 @@ func main() {
 	}
 	srv.Cleaner = &cleanup.Cleaner{Paths: paths, PVE: client, Node: func() string { return cfgStore.Get().PVE.Node }}
 	srv.StartCleanupLoop(context.Background())
+	srv.StartAlerts(context.Background())
+	srv.StartChecklist(context.Background())
 
 	addr := cfg.Listen
 	if *listen != "" {

@@ -22,6 +22,12 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - **Two-step sign-in**: set up an authenticator app and recovery codes in Settings (Proxmox's own two-factor authentication, so the codes work in Proxmox too); an admin can reset it for someone from Users.
 - **Errors**: server, background and browser errors grouped by fingerprint, with a count, first and last seen and the stack. Resolve one and it reopens by itself if it happens again.
 - **Scheduled jobs**: every background job in one list with last run, result, next run and Run now.
+- **Alerts**: a bell for new errors, failed backups, full storage, offline nodes and new releases, sent on by email (your SMTP server, set in Settings with a test send) and/or ntfy push notifications.
+- **Signed-in devices**: see where you're signed in and sign out other devices; admins can sign anyone out.
+- **Invite by email**: Pylon creates the account and emails a link to choose a password.
+- **Feature flags and maintenance mode**: switch features off without an update; let only admins in while you work, with a message for everyone else.
+- **Daily checklist**: every "Try it" line from the changelog with Pass/Fail, which Claude can check and test through the connector.
+- **Knowledge Bank**: tells your Knowledge Bank about approved and turned-down Claude requests and your preferences.
 - **Audit log** of sign-ins, changes to jobs, targets and settings, backups and restores started by hand, and deletions, with filters and CSV export. Secrets are never written to it.
 
 **S3 backups**
@@ -125,13 +131,14 @@ Config lives in `/var/lib/pylon/config.json` (mode 0600) and run history in `/va
 
 ### Automatic updates
 
-A systemd timer (`pylon-update.timer`) runs `pylon-update` once a day at a random time between 05:15 and 06:00, away from the default 02:30 backup. It:
+A systemd timer (`pylon-update.timer`) runs `pylon-update` once a day at a random time between 05:15 and 06:00, away from the default 02:30 backup (change the time and time zone on the Updates page). It:
 
 - installs the latest **stable** release only (never pre-releases) and never downgrades;
 - verifies the download against the release's `SHA256SUMS` before installing anything;
 - **waits** if a backup or restore is running, and tries again the next day;
 - **backs up Pylon's data** (settings, jobs, history, logs, the secret key) to `/var/lib/pylon/update-backups/` first, keeps the newest five (`PYLON_UPDATE_BACKUPS` in `/etc/default/pylon`), and doesn't update if it can't;
-- restarts Pylon and checks it answers; if not, it **rolls back** to the previous version, puts the data back from that backup, and skips that release until a newer one is out.
+- restarts Pylon and checks it answers; if not, it **rolls back** to the previous version, puts the data back from that backup, and skips that release until a newer one is out;
+- **keeps the version it replaced** (the newest three, `PYLON_KEEP_VERSIONS`) in `/var/lib/pylon/versions/`, so you can go back to one.
 
 Run it yourself any time:
 
@@ -143,9 +150,9 @@ pylon-update --check
 pylon-update
 ```
 
-`--version v0.1.0` installs (or rolls back to) a specific release and `--force` retries one that failed. Logs are in `journalctl -u pylon-update`. Turn automatic updates off with `systemctl disable --now pylon-update.timer`.
+`--version v0.1.0` installs (or rolls back to) a specific release, `--rollback v0.7.0` goes back to a kept version without downloading (and pauses automatic updates until an admin resumes them on the Updates page), and `--force` retries one that failed. Logs are in `journalctl -u pylon-update`. Turn automatic updates off with `systemctl disable --now pylon-update.timer`.
 
-Pylon shows all this under **System → Updates**: its version and the latest release with its notes, the result of the node's last update check, when the next one runs, and every node's version. Administrators can update now, retry a release that failed, and switch automatic updates on or off there. The top bar says when an update is available, and after an update each browser is told once what version it's now on.
+Pylon shows all this under **System → Updates**: its version and the latest release with its notes, the result of the node's last update check, when the next one runs, and every node's version. Administrators can update now and watch each step, go back to a kept version, retry a release that failed, switch automatic updates on or off and set their time there. Claude can ask for an update or going back through the connector; an admin approves it. The top bar says when an update is available, and after an update each browser is told once what version it's now on.
 
 Agent nodes update themselves the same way. They have no web UI, so the updater reads the agent's status file (`agent-status.json`) instead: it waits while the agent is running a backup or restore, and counts the update as working once the new agent has started.
 

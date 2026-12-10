@@ -221,7 +221,7 @@ func (s *Server) StartCleanupLoop(ctx context.Context) {
 					continue
 				}
 				next = cleanup.NextAuto(now)
-				if c := s.Cfg.Get(); c.Cleanup.Auto {
+				if c := s.Cfg.Get(); c.Cleanup.Auto && s.on("cleanup") {
 					s.cleanAllNodesAs(ctx, c, pve.Auth{APIToken: c.PVE.APIToken}, "schedule", "")
 				}
 			}

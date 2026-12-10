@@ -67,6 +67,12 @@ type Server struct {
 	lastUpdateErr time.Time
 	// targetHealth caches S3 reachability for the Overview.
 	targetHealth targetChecks
+	alerts       *alertStore
+	checks       *checklist
+	invites      *inviteStore
+	// baseURL is how people reach Pylon (from the last sign-in), for links
+	// in alerts and invites.
+	baseURL string
 
 	mu       sync.Mutex
 	saveMu   sync.Mutex          // serialises writes of sessions.json
@@ -85,9 +91,16 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 	s.limits = openLimiter(s.DataDir)
 	s.connector = openConnector(s.DataDir)
 	s.Errors = errlog.Open(s.DataDir)
+	s.alerts = openAlerts(s.DataDir)
+	s.checks = openChecklist(s.DataDir)
+	s.invites = openInvites(s.DataDir)
+	s.Errors.OnNew = s.alertError
 	s.clientLimit = newClientLimiter()
 	if run != nil {
-		run.OnFinished = s.recordRun
+		run.OnFinished = func(r *backup.Run) {
+			s.recordRun(r)
+			s.alertRun(r)
+		}
 	}
 	if sched != nil {
 		sched.OnError = s.recordJob
@@ -141,6 +154,34 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/me/tfa/totp", s.authed(s.addTOTP))
 	m.HandleFunc("POST /api/me/tfa/recovery", s.authed(s.newRecovery))
 	m.HandleFunc("POST /api/me/tfa/remove", s.authed(s.removeMyTFA))
+	m.HandleFunc("GET /api/me/sessions", s.authed(s.mySessions))
+	m.HandleFunc("DELETE /api/me/sessions/{id}", s.authed(s.endMySession))
+	m.HandleFunc("POST /api/me/sessions/others", s.authed(s.endOtherSessions))
+	m.HandleFunc("GET /api/sessions", s.need("users", s.allSessions))
+	m.HandleFunc("DELETE /api/sessions/{id}", s.need("users", s.endAnySession))
+	m.HandleFunc("GET /api/alerts", s.authed(s.listAlerts))
+	m.HandleFunc("POST /api/alerts/read", s.authed(s.readAlerts))
+	m.HandleFunc("GET /api/alerts/settings", s.need("configure", s.getAlertSettings))
+	m.HandleFunc("PUT /api/alerts/settings", s.need("configure", s.putAlertSettings))
+	m.HandleFunc("POST /api/alerts/test", s.need("configure", s.testAlert))
+	m.HandleFunc("GET /api/email", s.need("configure", s.getEmail))
+	m.HandleFunc("PUT /api/email", s.need("configure", s.putEmail))
+	m.HandleFunc("POST /api/email/test", s.need("configure", s.testEmail))
+	m.HandleFunc("GET /api/knowledge-bank", s.need("configure", s.getKB))
+	m.HandleFunc("PUT /api/knowledge-bank", s.need("configure", s.putKB))
+	m.HandleFunc("POST /api/knowledge-bank/test", s.need("configure", s.testKB))
+	m.HandleFunc("GET /api/features", s.authed(s.getFeatures))
+	m.HandleFunc("PUT /api/features", s.need("configure", s.putFeatures))
+	m.HandleFunc("GET /api/maintenance", s.authed(s.getMaintenance))
+	m.HandleFunc("PUT /api/maintenance", s.need("configure", s.putMaintenance))
+	m.HandleFunc("GET /api/checklist", s.authed(s.getChecklist))
+	m.HandleFunc("POST /api/checklist/mark", s.need("configure", s.markChecklist))
+	m.HandleFunc("POST /api/checklist/run", s.need("configure", s.runChecklist))
+	m.HandleFunc("GET /api/invites", s.need("users", s.listInvites))
+	m.HandleFunc("POST /api/invites", s.need("users", s.onlyIf("invites", s.createInvite)))
+	m.HandleFunc("DELETE /api/invites/{id}", s.need("users", s.cancelInvite))
+	m.HandleFunc("GET /api/invite/{token}", s.feature("invites", s.inviteInfo))
+	m.HandleFunc("POST /api/invite/{token}", s.feature("invites", s.acceptInvite))
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
 	m.HandleFunc("GET /api/overview", s.authed(s.overview))
@@ -161,24 +202,28 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/updates", s.authed(s.getUpdates))
 	m.HandleFunc("POST /api/updates/run", s.need("configure", s.runUpdate))
 	m.HandleFunc("PUT /api/updates/auto", s.need("configure", s.setAutoUpdate))
+	m.HandleFunc("PUT /api/updates/schedule", s.need("configure", s.setUpdateTime))
+	m.HandleFunc("POST /api/updates/rollback", s.need("configure", s.rollbackUpdate))
+	m.HandleFunc("POST /api/updates/resume", s.need("configure", s.resumeUpdates))
+	m.HandleFunc("GET /api/updates/progress", s.authed(s.updateProgress))
 	m.HandleFunc("GET /api/updates/backups/{name}", s.need("configure", s.downloadUpdateBackup))
-	m.HandleFunc("GET /api/library", s.authed(s.listLibrary))
-	m.HandleFunc("GET /api/library/local", s.authed(s.localFiles))
-	m.HandleFunc("GET /api/library/where", s.authed(s.libraryWhere))
-	m.HandleFunc("POST /api/library/share", s.need("restore", s.shareLibrary))
-	m.HandleFunc("POST /api/library/dedupe", s.need("configure", s.dedupeNode))
-	m.HandleFunc("POST /api/library/upload", s.need("backup", s.libraryTransfer("upload")))
-	m.HandleFunc("POST /api/library/download", s.need("restore", s.libraryTransfer("download")))
-	m.HandleFunc("DELETE /api/library", s.need("configure", s.deleteLibraryFile))
+	m.HandleFunc("GET /api/library", s.authed(s.onlyIf("library", s.listLibrary)))
+	m.HandleFunc("GET /api/library/local", s.authed(s.onlyIf("library", s.localFiles)))
+	m.HandleFunc("GET /api/library/where", s.authed(s.onlyIf("library", s.libraryWhere)))
+	m.HandleFunc("POST /api/library/share", s.need("restore", s.onlyIf("library", s.shareLibrary)))
+	m.HandleFunc("POST /api/library/dedupe", s.need("configure", s.onlyIf("library", s.dedupeNode)))
+	m.HandleFunc("POST /api/library/upload", s.need("backup", s.onlyIf("library", s.libraryTransfer("upload"))))
+	m.HandleFunc("POST /api/library/download", s.need("restore", s.onlyIf("library", s.libraryTransfer("download"))))
+	m.HandleFunc("DELETE /api/library", s.need("configure", s.onlyIf("library", s.deleteLibraryFile)))
 	m.HandleFunc("GET /api/hostconfig", s.authed(s.getHostBackup))
 	m.HandleFunc("PUT /api/hostconfig", s.need("configure", s.putHostBackup))
 	m.HandleFunc("POST /api/hostconfig/run", s.need("backup", s.runHostBackup))
 	m.HandleFunc("GET /api/hostconfig/download", s.need("configure", s.downloadHostCopy))
 	m.HandleFunc("DELETE /api/hostconfig", s.need("configure", s.deleteHostCopy))
-	m.HandleFunc("GET /api/cleanup", s.need("configure", s.getCleanup))
-	m.HandleFunc("PUT /api/cleanup", s.need("configure", s.putCleanup))
-	m.HandleFunc("POST /api/cleanup/preview", s.need("configure", s.cleanupRun(true)))
-	m.HandleFunc("POST /api/cleanup/run", s.need("configure", s.cleanupRun(false)))
+	m.HandleFunc("GET /api/cleanup", s.need("configure", s.onlyIf("cleanup", s.getCleanup)))
+	m.HandleFunc("PUT /api/cleanup", s.need("configure", s.onlyIf("cleanup", s.putCleanup)))
+	m.HandleFunc("POST /api/cleanup/preview", s.need("configure", s.onlyIf("cleanup", s.cleanupRun(true))))
+	m.HandleFunc("POST /api/cleanup/run", s.need("configure", s.onlyIf("cleanup", s.cleanupRun(false))))
 	m.HandleFunc("POST /api/agents/pair-code", s.need("configure", s.newPairCode))
 	m.HandleFunc("DELETE /api/agents/{id}", s.need("configure", s.removeAgent))
 	if s.Hub != nil {
@@ -290,6 +335,11 @@ func decode(r *http.Request, v any) error {
 }
 
 func (s *Server) session(r *http.Request) (*session, string) {
+	// An automatic checklist check, from inside Pylon: read-only.
+	if ok, _ := r.Context().Value(checkUserKey{}).(bool); ok && r.Method == http.MethodGet {
+		return &session{ID: "checklist", User: "checklist", Rights: Rights{Audit: true},
+			Auth: pve.Auth{APIToken: s.Cfg.Get().PVE.APIToken}, Created: time.Now(), TicketAt: time.Now(), LastSeen: time.Now()}, ""
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
 		return nil, ""
@@ -354,6 +404,14 @@ func (s *Server) authed(h func(http.ResponseWriter, *http.Request, *session)) ht
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing X-Pylon header"})
 			return
 		}
+		// Maintenance mode: only admins get in; the others see the message.
+		s.mu.Lock()
+		rights := ss.Rights
+		s.mu.Unlock()
+		if m, out := s.maintenanceFor(rights); out && ss.ID != "checklist" {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": maintenanceMessage(m), "maintenance": true, "since": m.Since})
+			return
+		}
 		s.renew(r.Context(), ss)
 		h(w, r, ss)
 	}
@@ -412,12 +470,18 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	s.limits.succeeded(user)
 	rights := s.lookupRights(r.Context(), a)
+	if m, out := s.maintenanceFor(rights); out {
+		s.audit(r, a.Username, "login", "", "", errors.New("refused: Pylon is in maintenance mode"))
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": maintenanceMessage(m), "maintenance": true})
+		return
+	}
 
 	cookie := config.NewID(32)
 	now := time.Now()
 	s.mu.Lock()
-	s.sessions[sessionKey(cookie)] = &session{Auth: a, User: a.Username, Rights: rights, Created: now, TicketAt: now,
-		LastSeen: now, Remote: remoteIP(r)}
+	s.sessions[sessionKey(cookie)] = &session{ID: config.NewID(8), Auth: a, User: a.Username, Rights: rights, Created: now, TicketAt: now,
+		LastSeen: now, Remote: remoteIP(r), Agent: clipText(r.UserAgent(), 300)}
+	s.baseURL = publicBase(r)
 	s.mu.Unlock()
 	s.saveSessions()
 	s.audit(r, a.Username, "login", "", rights.Role(), nil)
@@ -446,7 +510,8 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, ss *session) {
 	writeJSON(w, http.StatusOK, map[string]any{"user": ss.User, "admin": rights.Configure, "rights": rights,
 		"role": rights.Role(), "privileges": RightPrivileges, "node": cfg.PVE.Node, "version": backup.Version, "demo": s.Demo,
 		"host": requestHost(r), "customDomain": s.customDomain(r), "rootBlockedHere": s.rootBlockedHere(r),
-		"isRoot": isRootUser(ss.User)})
+		"isRoot": isRootUser(ss.User), "features": s.featureStates(), "maintenance": cfg.Maintenance.Enabled,
+		"sessionId": ss.ID})
 }
 
 func (s *Server) pveProxy(w http.ResponseWriter, r *http.Request, ss *session) {

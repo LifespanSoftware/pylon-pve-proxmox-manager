@@ -61,7 +61,7 @@ func (l *loginLimiter) blocked(user, addr string) (string, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if e := l.User[strings.ToLower(user)]; e != nil && now.Before(e.LockedUntil) {
+	if e := l.User[strings.ToLower(user)]; user != "" && e != nil && now.Before(e.LockedUntil) {
 		return "this account", e.LockedUntil.Sub(now)
 	}
 	if e := l.Addr[addr]; e != nil && now.Before(e.LockedUntil) {
@@ -93,7 +93,9 @@ func (l *loginLimiter) failed(user, addr string) {
 			e.Fails = nil
 		}
 	}
-	hit(l.User, strings.ToLower(user), limitPerUser)
+	if user != "" { // "" counts against the address only (invite links)
+		hit(l.User, strings.ToLower(user), limitPerUser)
+	}
 	hit(l.Addr, addr, limitPerAddr)
 	l.saveLocked()
 }

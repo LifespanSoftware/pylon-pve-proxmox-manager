@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { KeyRound, Pencil, Plus, Save, ShieldAlert, ShieldCheck, ShieldOff, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react'
-import { api, PylonRole, UserAccount } from '../api'
+import { KeyRound, Mail, Pencil, Plus, Save, ShieldAlert, ShieldCheck, ShieldOff, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react'
+import { api, featureOn, Invite, PylonRole, UserAccount } from '../api'
 import { useMe } from '../App'
 import type { TfaSummary } from './TwoStep'
-import { Callout, Card, Confirm, Empty, Field, Modal, Spinner, usePoll, useToast } from '../ui'
+import { ago, Callout, Card, Confirm, dateTime, Empty, Field, Modal, Spinner, usePoll, useToast } from '../ui'
 
 const ROLE_TONE: Record<string, string> = { admin: 'accent', operator: 'ok', viewer: '', custom: 'warn', none: 'warn' }
 
@@ -24,6 +24,10 @@ export default function Users() {
   const [pw, setPw] = useState<UserAccount | null>(null)
   const [del, setDel] = useState<UserAccount | null>(null)
   const [resetTfa, setResetTfa] = useState<UserAccount | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const invitesOn = featureOn(me, 'invites')
+  const inv = usePoll(() => invitesOn ? api<{ invites: Invite[]; emailReady: boolean }>('/api/invites') : Promise.resolve({ invites: [] as Invite[], emailReady: false }), 0, [invitesOn])
+  const waiting = (inv.data?.invites || []).filter((i) => i.status === 'waiting')
   const tfa = usePoll(() => api<Record<string, TfaSummary>>('/api/users/tfa').catch(() => ({} as Record<string, TfaSummary>)), 0)
   const users = res.data?.users || []
   const roles = res.data?.roles || []
@@ -33,7 +37,10 @@ export default function Users() {
     <div className="stack">
       <div className="page-head">
         <div><h1>Users</h1><p>Proxmox accounts that can sign in to Pylon, and what each may do.</p></div>
-        <button className="btn primary" onClick={() => setAdding(true)}><UserPlus size={15} />Add user</button>
+        <div className="row">
+          {invitesOn && <button className="btn" onClick={() => setInviting(true)}><Mail size={15} />Invite by email</button>}
+          <button className="btn primary" onClick={() => setAdding(true)}><UserPlus size={15} />Add user</button>
+        </div>
       </div>
       {res.error && <Callout tone="err">{res.error}</Callout>}
       {res.data && otherAdmins.length === 0 && (
@@ -87,6 +94,27 @@ export default function Users() {
           </div>
         )}
       </Card>
+      {waiting.length > 0 && (
+        <Card title="Waiting for an answer" icon={<Mail size={16} />} flush>
+          <table className="table">
+            <thead><tr><th>User</th><th>Email</th><th>Role</th><th>Sent</th><th>Link works until</th><th /></tr></thead>
+            <tbody>
+              {waiting.map((i) => (
+                <tr key={i.id}>
+                  <td><b>{i.userid}</b></td>
+                  <td className="small">{i.email}</td>
+                  <td className="small">{roles.find((r) => r.id === i.role)?.label || i.role}</td>
+                  <td className="small muted" title={dateTime(i.created)}>{ago(i.created)} by {i.by}</td>
+                  <td className="small muted">{dateTime(i.expires)}</td>
+                  <td className="actions"><button className="btn sm ghost" onClick={async () => {
+                    try { await api('/api/invites/' + i.id, { method: 'DELETE' }); toast('ok', `Invite to ${i.email} cancelled`); inv.reload(); res.reload() } catch (e: any) { toast('err', e.message) }
+                  }}>Cancel invite</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
       <div className="small muted">
         New accounts are in the <b>Proxmox VE (pve)</b> realm: choose that realm when signing in. Each person sets up two-step
         sign-in (an authenticator app and recovery codes) in Pylon under <b>Settings</b>; it's their Proxmox two-factor
@@ -94,6 +122,7 @@ export default function Users() {
         permissions you set in Proxmox are kept.
       </div>
 
+      {inviting && <InviteModal roles={roles} emailReady={!!inv.data?.emailReady} onClose={() => setInviting(false)} onSent={() => { setInviting(false); inv.reload(); res.reload() }} />}
       {adding && <UserModal roles={roles} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); res.reload() }} />}
       {edit && <UserModal user={edit} roles={roles} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); res.reload() }} />}
       {pw && <PasswordModal user={pw} self={pw.isYou} onClose={() => setPw(null)} />}
@@ -106,6 +135,33 @@ export default function Users() {
           }} />
       )}
     </div>
+  )
+}
+
+function InviteModal({ roles, emailReady, onClose, onSent }: { roles: PylonRole[]; emailReady: boolean; onClose: () => void; onSent: () => void }) {
+  const toast = useToast()
+  const [f, setF] = useState({ username: '', email: '', role: 'viewer', firstname: '', lastname: '' })
+  const [busy, setBusy] = useState(false)
+  const set = (p: Partial<typeof f>) => setF({ ...f, ...p })
+  const send = async () => {
+    setBusy(true)
+    try { await api('/api/invites', { body: f }); toast('ok', `Invite sent to ${f.email}`); onSent() } catch (e: any) { toast('err', e.message) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="Invite by email" onClose={onClose}
+      footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy || !emailReady || !f.username || !f.email} onClick={send}>{busy ? <Spinner /> : <Mail size={14} />}Send invite</button></>}>
+      <div className="stack" style={{ gap: 14 }}>
+        {!emailReady && <Callout tone="warn">Set up email first, in <a href="#/settings/alerts">Settings → Email &amp; alerts</a>.</Callout>}
+        <div className="small">Pylon creates the account now and emails a link. The person chooses their own password with it; the link works for 7 days and only once. Until then the account can't be used.</div>
+        <div className="form-grid">
+          <Field label="User name" hint="They sign in as this, in the pve realm"><input className="input" value={f.username} onChange={(e) => set({ username: e.target.value.trim() })} autoFocus spellCheck={false} /></Field>
+          <Field label="Email"><input className="input" type="email" value={f.email} onChange={(e) => set({ email: e.target.value.trim() })} /></Field>
+          <Field label="First name"><input className="input" value={f.firstname} onChange={(e) => set({ firstname: e.target.value })} /></Field>
+          <Field label="Last name"><input className="input" value={f.lastname} onChange={(e) => set({ lastname: e.target.value })} /></Field>
+        </div>
+        <Field label="Role"><RolePicker roles={roles} value={f.role} onChange={(role) => set({ role })} /></Field>
+      </div>
+    </Modal>
   )
 }
 

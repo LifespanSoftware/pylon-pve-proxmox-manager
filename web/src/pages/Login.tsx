@@ -9,8 +9,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [realm, setRealm] = useState('pam')
   const [rootBlocked, setRootBlocked] = useState(false)
   const [host, setHost] = useState('')
+  const [maintenance, setMaintenance] = useState('')
   useEffect(() => {
-    api<{ rootBlocked: boolean; host: string }>('/api/login-info').then((i) => {
+    api<{ rootBlocked: boolean; host: string; maintenance?: { message: string } }>('/api/login-info').then((i) => {
+      if (i.maintenance) setMaintenance(i.maintenance.message)
       if (!i.rootBlocked) return
       setRootBlocked(true)
       setHost(i.host)
@@ -33,6 +35,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       onLogin()
     } catch (e) {
       if (e instanceof ApiError && e.body?.needOTP) setNeedOtp(true)
+      else if (e instanceof ApiError && e.body?.maintenance) { setMaintenance(e.message); setErr('') }
       else setErr(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
@@ -63,6 +66,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             <h1>Sign in</h1>
             <p className="muted" style={{ margin: '6px 0 0' }}>Use your Proxmox VE credentials.</p>
           </div>
+          {maintenance && <Callout tone="warn"><b>Pylon is in maintenance mode.</b> {maintenance} Only administrators can sign in until it's over.</Callout>}
           {err && <Callout tone="err">{err}</Callout>}
           {rootBlocked && !err && <Callout tone="info">Sign in with your own account. <b>root@pam</b> can't sign in on {host || location.hostname}; it works on the node's IP address.</Callout>}
           <Field label="Username" hint={typedRoot ? <span style={{ color: 'var(--err)' }}>root@pam can't sign in on this address</span> : undefined}>

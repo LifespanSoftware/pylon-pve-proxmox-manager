@@ -255,6 +255,10 @@ func (s *Server) clientError(w http.ResponseWriter, r *http.Request, ss *session
 		writeErr(w, http.StatusBadRequest, errors.New("message required"))
 		return
 	}
+	if !s.on("browser_errors") {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "ignored": "web app error reports are switched off"})
+		return
+	}
 	if !s.clientLimit.allow(ss.User, time.Now()) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "too many error reports"})
 		return

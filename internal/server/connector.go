@@ -13,6 +13,7 @@ import (
 	"github.com/pylon-ve/pylon/internal/config"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/s3store"
+	"github.com/pylon-ve/pylon/internal/updates"
 )
 
 // Change requests and suggestions from the connector, and the admin side of
@@ -20,7 +21,7 @@ import (
 
 type changeRequest struct {
 	ID        string            `json:"id"`
-	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup | resolve_error
+	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup | resolve_error | update | rollback
 	Params    map[string]string `json:"params"`
 	Summary   string            `json:"summary"` // in words, for the admin
 	Reason    string            `json:"reason"`
@@ -85,6 +86,35 @@ func (s *Server) describe(kind string, p map[string]string) (string, error) {
 			return "", errors.New("that error is already resolved")
 		}
 		return fmt.Sprintf("Mark the error %q (%d×) as resolved", clipText(g.Message, 100), g.Count), nil
+	case "update":
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if s.Systemd == nil || !s.Systemd.Managed(ctx) {
+			return "", errors.New("this Pylon wasn't installed with install.sh, so it has no updater")
+		}
+		if s.Updates == nil {
+			return "", errors.New("this Pylon doesn't check for releases")
+		}
+		latest, _, err := s.Updates.Latest(ctx, false)
+		if err != nil || latest == nil {
+			return "", fmt.Errorf("can't tell what the latest release is: %v", err)
+		}
+		if !updates.Newer(backup.Version, latest.Tag) && p["force"] != "true" {
+			return "", fmt.Errorf("Pylon %s is already the latest release", backup.Version)
+		}
+		p["version"] = latest.Tag
+		return fmt.Sprintf("Update Pylon from %s to %s", backup.Version, latest.Tag), nil
+	case "rollback":
+		v := p["version"]
+		for _, k := range s.keptVersions() {
+			if k.Version.Version == v {
+				if !k.CanGoBack {
+					return "", errors.New(k.Why)
+				}
+				return fmt.Sprintf("Go back from Pylon %s to %s (automatic updates pause until resumed)", backup.Version, v), nil
+			}
+		}
+		return "", fmt.Errorf("%s isn't kept on this node; see app_status → updates.versions", v)
 	}
 	return "", fmt.Errorf("unknown request %q", kind)
 }
@@ -93,7 +123,7 @@ func requestTool(kind string) func(c mcpCall, a map[string]any) (any, error) {
 	return func(c mcpCall, a map[string]any) (any, error) {
 		s := c.s
 		p := map[string]string{}
-		for _, k := range []string{"job_id", "target_id", "error_id"} {
+		for _, k := range []string{"job_id", "target_id", "error_id", "version"} {
 			if v := argStr(a, k); v != "" {
 				p[k] = strings.TrimPrefix(v, "error:")
 			}
@@ -217,6 +247,18 @@ func (s *Server) applyRequest(r *http.Request, req *changeRequest, auth pve.Auth
 		if s.Errors.Resolve([]string{req.Params["error_id"]}, true, who) == 0 {
 			err = errors.New("the error was already resolved or deleted")
 		}
+	case "update":
+		ctx := context.Background()
+		switch {
+		case s.Systemd == nil || !s.Systemd.Managed(ctx):
+			err = errors.New("this Pylon has no updater")
+		case s.Systemd.Running(ctx):
+			err = errors.New("an update is already running")
+		default:
+			err = s.Systemd.Start(ctx, false)
+		}
+	case "rollback":
+		err = s.goBack(context.Background(), req.Params["version"])
 	default:
 		err = fmt.Errorf("unknown request %q", req.Kind)
 	}
@@ -385,11 +427,15 @@ func (s *Server) decideRequest(w http.ResponseWriter, r *http.Request, ss *sessi
 	}
 	req.Status = "deciding" // nobody else decides it meanwhile
 	st.mu.Unlock()
-	if r.PathValue("decision") == "approve" {
+	approved := r.PathValue("decision") == "approve"
+	if approved {
 		s.applyRequest(r, req, s.sessionAuth(ss), ss.User)
 	} else {
 		req.Status, req.DecidedBy, req.DecidedAt = "rejected", ss.User, time.Now().UTC()
 		s.audit(r, ss.User, "connector.reject", req.Summary, "asked by "+req.By, nil)
+	}
+	if s.on("kb_feedback") {
+		s.kbFeedback("Claude asked Pylon to: "+req.Summary+". Its reason: "+req.Reason, approved, "pylon-claude-requests", map[bool]string{true: "approved", false: "turned down"}[approved])
 	}
 	st.mu.Lock()
 	st.saveLocked()
@@ -412,11 +458,15 @@ func (s *Server) setSuggestion(w http.ResponseWriter, r *http.Request, ss *sessi
 	defer st.mu.Unlock()
 	for _, x := range st.Suggestions {
 		if x.ID == r.PathValue("id") {
+			was := x.Status
 			x.Status, x.Updated = in.Status, time.Now().UTC()
 			if in.Note != "" {
 				x.Note = strings.TrimSpace(in.Note)
 			}
 			st.saveLocked()
+			if was != in.Status && in.Status != "open" && s.on("kb_feedback") {
+				s.kbFeedback("Suggested for Pylon: "+x.Title+". "+clipText(x.Detail, 400), in.Status == "added", "pylon-suggestions", x.Note)
+			}
 			writeJSON(w, http.StatusOK, *x)
 			return
 		}

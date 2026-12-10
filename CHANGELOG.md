@@ -20,6 +20,14 @@ entry before tagging. The release workflow fails if the tag has no section.
 - **Folder targets** must already exist on every node that backs up to
   them; Pylon never creates the folder, so an unplugged disk can't fill up
   the node.
+- **Settings has tabs** now: General, Sign-in & devices (two-step sign-in
+  moved here), Email & alerts, Features & maintenance, and Knowledge Bank.
+- **Going back to an earlier version** only works to versions this release
+  kept, so the first one you can pick is the one this update replaces.
+  Versions from before 0.8 can't read folder or SMB targets: going back to
+  one is refused while you have any.
+- **Sessions from before this update** have no device name; they show as
+  "Unknown device" until they sign in again.
 
 ### Added
 
@@ -52,6 +60,62 @@ entry before tagging. The release workflow fails if the tag has no section.
   and refuses to update if it can't. If the new version doesn't start, the
   data is put back along with the old version. The Updates page lists them
   with a download.
+- **Go back to this version** (System → Updates): each update keeps the
+  version it replaced, the newest three, and lists them with a **Go back to
+  this version** button. Going back backs up your data first, then pauses
+  automatic updates until you **Resume** them. It refuses a version that
+  can't read your current settings (and says why). `pylon-update --rollback
+  VERSION` does the same on the node.
+- **Watch an update happen:** Update now (or going back) shows each step
+  (checking, downloading, checking the download, backing up, installing,
+  restarting, checking it started) with a progress bar and the log;
+  "Restarting… this page reconnects by itself" while Pylon is down; then the
+  page reloads on the new version and shows a clear result.
+- **Choose when automatic updates run** (System → Updates): a time and time
+  zone instead of the fixed 05:15. It still starts within 45 minutes of
+  that time and waits for backups.
+- **Daily checklist** (System → Checklist): every "Try it" line from this
+  changelog, with **Pass** / **Fail** (and a note) for each. Through the
+  connector, Claude reads them with `checklist`, records what it found with
+  `save_check`, and can save automatic checks (read-only requests to Pylon's
+  own API, or a value in Pylon's status) that `run_checks` runs, and that run
+  every morning at 07:00. A failed check shows under Needs attention.
+- **Alerts:** a bell in the top bar lists new problems: new errors, failed
+  or partly failed backups, storage over 90% full, a node or agent offline,
+  an overdue job, a target that can't be reached, a failed backup check, a
+  missing API token and new releases. The same problem isn't repeated within
+  a day. Settings → Email & alerts sends them on **by email** and/or as
+  **push notifications through ntfy**, with a test button. Failures by
+  default; warnings too if you tick it.
+- **Email** (Settings → Email & alerts): the SMTP server Pylon sends alerts
+  and invites through, with STARTTLS, TLS or none (for a relay on your own
+  network), and **Send test email**. The password is stored encrypted.
+- **Signed-in devices** (Settings → Sign-in & devices): where you're signed
+  in (browser and system, address, when), **Sign out** one, or **Sign out
+  other devices**. Admins see everyone signed in and can sign anyone out.
+- **Invite by email** (Users → Invite by email): Pylon creates the Proxmox
+  account and emails a link; the person chooses their own password with it.
+  The link works once, for 7 days; cancelling the invite removes the
+  account.
+- **Feature flags** (Settings → Features & maintenance): switch the ISO
+  library, host cleanup, reporting browser errors, invites and Knowledge
+  Bank feedback off and on without an update.
+- **Maintenance mode** (Settings → Features & maintenance): only
+  administrators can use Pylon; everyone else sees your message, on the
+  sign-in page and in place of every page. Backups and other jobs keep
+  running.
+- **Knowledge Bank** (Settings → Knowledge Bank, or `KNOWLEDGE_BANK_URL` and
+  `KNOWLEDGE_BANK_KEY` in `/etc/default/pylon`): Pylon tells your Knowledge
+  Bank when you approve or turn down Claude's requests and suggestions, and
+  remembers preferences such as when updates run. Pylon has no AI of its
+  own, so nothing else is sent.
+- Claude connector: `request_update` and `request_rollback` ask for an
+  update or going back (waiting for an admin like other requests);
+  `app_status` shows the update status (kept versions, a pause, an update in
+  progress), maintenance mode, feature flags, the Knowledge Bank and unread
+  alerts.
+- `pylon version --schema` and `pylon config-needs` tell the updater which
+  versions can read the current settings.
 - Claude connector: `recent_errors` and `error_details` read the new error
   log; `request_resolve_error` asks for an error to be marked resolved
   (waiting for an admin like other requests); `scheduled_jobs` includes the
@@ -63,7 +127,7 @@ entry before tagging. The release workflow fails if the tag has no section.
   save, then Backup now a guest to it and restore it.
 - Add an SMB share with a wrong password and press Test: it says the user
   name or password is wrong. Fix it and Test again.
-- Settings → Two-step sign-in → set up an authenticator app and make
+- Settings → Sign-in & devices → set up an authenticator app and make
   recovery codes; sign out and back in with a code, then with a recovery
   code (it works once).
 - Users → reset two-step sign-in for that account; it signs in with just a
@@ -74,6 +138,30 @@ entry before tagging. The release workflow fails if the tag has no section.
   reopen.
 - Run `pylon-update --force` on a node and check
   `/var/lib/pylon/update-backups/` and the Updates page for the new backup.
+- System → Updates → Update now: the steps tick off, "Restarting…" shows
+  while Pylon is down, and the page reloads on the new version with the
+  result.
+- System → Updates → Earlier versions → Go back to this version: Pylon goes
+  back, the page reloads, and automatic updates show as paused; Resume them.
+- System → Updates: set the update time to 03:30 in another time zone;
+  `systemctl list-timers pylon-update.timer` shows the new time.
+- System → Checklist: mark a line Pass, another Fail with a note; reload and
+  they're still marked. Run automatic checks.
+- Settings → Email & alerts: set up the mail server and Send test email; it
+  arrives.
+- Settings → Email & alerts: tick By email (or add an ntfy topic) and Send
+  a test alert; it arrives, and shows in the bell.
+- Settings → Sign-in & devices: sign in from a second browser, see it in the
+  list, and Sign out other devices; the second browser is signed out.
+- Users → Invite by email: the invite arrives, the link sets a password, and
+  the new account signs in with the pve realm.
+- Settings → Features & maintenance: switch off the ISO library; it leaves
+  the menu. Switch it back on.
+- Settings → Features & maintenance: turn on maintenance mode with a
+  message; a non-admin account sees the message and can't sign in, an admin
+  still can. Turn it off.
+- Settings → Knowledge Bank: enter the bank's address and Pylon's hub key,
+  Test connection; approve a Claude request and the bank shows the feedback.
 
 ## [0.7.0] - 2026-12-01
 

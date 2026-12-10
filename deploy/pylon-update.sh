@@ -4,7 +4,10 @@
 # Downloads the release tarball from GitHub, checks it against SHA256SUMS,
 # backs up Pylon's data (settings, jobs, history, keys) to update-backups/ in
 # the data dir, keeping the newest few, swaps the binary, restarts Pylon and
-# rolls back (binary and data) if it doesn't come up healthy.
+# rolls back (binary and data) if it doesn't come up healthy. The replaced
+# version is kept in versions/ (the newest three), so the Updates page can go
+# back to it; going back pauses automatic updates until an admin resumes them.
+# Each step is written to update-progress.json for the Updates page.
 # Waits (exits 0, tries again next time) while a backup or restore is running.
 # On a node paired as an agent (agent.json in the data dir) it reads the
 # agent's status file instead of calling the web UI, which agents don't have.
@@ -14,6 +17,7 @@
 #   pylon-update --check         only report whether an update is available
 #   pylon-update --version v0.2.0  install that exact version (also downgrades)
 #   pylon-update --force         reinstall, even the same version or one that failed before
+#   pylon-update --rollback v0.7.0  go back to a kept version (see versions/ in the data dir)
 #
 # Settings come from /etc/default/pylon (see install.sh for the template).
 set -eu
@@ -29,20 +33,49 @@ SBIN=${PYLON_SBIN:-/usr/local/sbin}
 UNITS=${PYLON_UNIT_DIR:-/etc/systemd/system}
 HEALTH_TRIES=${PYLON_HEALTH_TRIES:-30} # seconds to wait for Pylon to come back
 KEEP_BACKUPS=${PYLON_UPDATE_BACKUPS:-5}  # backups taken before updates to keep
+KEEP_VERSIONS=${PYLON_KEEP_VERSIONS:-3}  # replaced versions kept for going back
+VERSIONS=$DATA/versions
 
-check=0 force=0 want=""
+check=0 force=0 want="" rollback=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) check=1 ;;
     --force) force=1 ;;
     --version) want=${2:?--version needs a value}; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --rollback) want=${2:?--rollback needs a version}; rollback=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
   shift
 done
 
-log() { echo "pylon-update: $*"; }
+# jesc: a string made safe inside JSON quotes.
+jesc() { printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# Progress of an install (or going back), for the Updates page: the steps,
+# the current one, and this run's log in update-progress.log.
+PROGRESS=$DATA/update-progress.json
+PLOG=$DATA/update-progress.log
+progress_on=0 started_at=""
+log() {
+  echo "pylon-update: $*"
+  [ "$progress_on" = 1 ] && printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >> "$PLOG" 2>/dev/null
+  return 0
+}
+# progress STEP PERCENT [DONE OK MESSAGE]
+progress() {
+  [ "$progress_on" = 1 ] || return 0
+  action=update; [ "$rollback" = 1 ] && action=rollback
+  printf '{"action":"%s","from":"%s","to":"%s","started":"%s","updated":"%s","step":"%s","percent":%s,"done":%s,"ok":%s,"message":"%s"}\n' \
+    "$action" "$(jesc "${current:-}")" "$(jesc "$want")" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" \
+    "${3:-false}" "${4:-false}" "$(jesc "${5:-}")" > "$PROGRESS.tmp" 2>/dev/null && mv -f "$PROGRESS.tmp" "$PROGRESS"
+}
+begin_progress() {
+  mkdir -p "$DATA" 2>/dev/null || return 0
+  started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  : > "$PLOG" 2>/dev/null || return 0
+  progress_on=1
+}
 
 # state RESULT MESSAGE: record this run's outcome for Pylon's Updates page.
 # RESULT is one of up-to-date, available, busy, skipped, updated, rolled-back, error.
@@ -54,7 +87,13 @@ state() {
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "${current:-}" "${want:-}" "$msg" "$([ "$check" = 1 ] && echo true || echo false)" \
     > "$DATA/update-state.json.tmp" 2>/dev/null && mv -f "$DATA/update-state.json.tmp" "$DATA/update-state.json"
 }
-die() { echo "pylon-update: $*" >&2; state error "$*"; exit 1; }
+die() {
+  echo "pylon-update: $*" >&2
+  [ "$progress_on" = 1 ] && printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >> "$PLOG" 2>/dev/null
+  progress failed 100 true false "$*"
+  state error "$*"
+  exit 1
+}
 
 # A paired node runs as an agent: no web UI, it reports through a status file.
 AGENT_STATUS=$DATA/agent-status.json
@@ -70,7 +109,9 @@ esac
 
 # Latest stable release: GitHub redirects /releases/latest to /releases/tag/<tag>.
 # Pre-releases are never picked automatically; use --version for those.
-if [ -z "$want" ]; then
+if [ -z "$want" ] && [ "$rollback" = 1 ]; then
+  die "--rollback needs a version"
+elif [ -z "$want" ]; then
   url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$RELEASES/latest") || die "cannot reach $RELEASES"
   want=${url##*/}
   case "$want" in v[0-9]*) ;; *) die "no published release found at $RELEASES" ;; esac
@@ -83,6 +124,11 @@ fi
 current=""
 [ -x "$BIN" ] && current=$("$BIN" version 2>/dev/null | awk '{print $2}') || true
 
+if [ "$rollback" = 1 ] && [ "$current" = "$want" ]; then
+  log "already on $want"
+  state up-to-date "already on $want"
+  exit 0
+fi
 if [ "$current" = "$want" ] && [ "$force" = 0 ]; then
   log "already on $want"
   state up-to-date "already on $want"
@@ -99,7 +145,7 @@ if [ -n "$current" ] && [ "$explicit" = 0 ] && [ "$force" = 0 ]; then
 fi
 
 # A release that failed to start here is skipped until it's forced or superseded.
-if [ "$force" = 0 ] && [ -f "$DATA/update-failed" ] && [ "$(cat "$DATA/update-failed")" = "$want" ]; then
+if [ "$force" = 0 ] && [ "$rollback" = 0 ] && [ -f "$DATA/update-failed" ] && [ "$(cat "$DATA/update-failed")" = "$want" ]; then
   log "skipping $want: it failed to start on this node before (retry with --force)"
   state skipped "$want failed to start on this node before, so it is skipped until a newer release (or retry with --force)"
   exit 0
@@ -126,16 +172,57 @@ if [ "$busy" = 1 ]; then
   exit 0
 fi
 
+# schema_of BINARY: the newest config layout it reads (1 for versions that
+# don't say, which is everything up to 0.7.0).
+schema_of() {
+  n=$("$1" version --schema 2>/dev/null | head -n 1)
+  case "$n" in ''|*[!0-9]*) echo 1 ;; *) echo "$n" ;; esac
+}
+
+begin_progress
+progress check 5
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 name=pylon-$want-linux-$arch
-log "downloading $name"
-curl -fsSL -o "$tmp/$name.tar.gz" "$RELEASES/download/$want/$name.tar.gz" || die "download failed"
-curl -fsSL -o "$tmp/SHA256SUMS" "$RELEASES/download/$want/SHA256SUMS" || die "checksum download failed"
-( cd "$tmp" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c --status - ) || die "checksum mismatch for $name.tar.gz; not installing"
-tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
-new=$tmp/$name/pylon-linux-$arch
-[ "$("$new" version 2>/dev/null)" = "pylon $want" ] || die "downloaded binary doesn't report $want"
+if [ "$rollback" = 1 ]; then
+  kept=$VERSIONS/pylon-$want
+  if [ ! -x "$kept" ]; then
+    have=""
+    for f in "$VERSIONS"/pylon-v*; do
+      case "$f" in *.schema|*.part|*"*") ;; *) have="$have ${f##*/pylon-}" ;; esac
+    done
+    die "$want isn't kept on this node (kept:${have:- none})"
+  fi
+  new=$tmp/pylon
+  cp -p "$kept" "$new"
+  [ "$("$new" version 2>/dev/null)" = "pylon $want" ] || die "the kept $want doesn't report its version; not going back"
+  # Refuse a version that can't read the settings as they are now. Only a
+  # Pylon that knows its own layout (0.8.0 on) can say what the data needs.
+  can=1; [ -f "$kept.schema" ] && can=$(cat "$kept.schema")
+  if [ "$(schema_of "$BIN")" -ge 2 ]; then
+    needs=$("$BIN" config-needs "$DATA" 2>/dev/null) || needs=""
+    n=${needs%% *}
+    case "$n" in ''|*[!0-9]*) n=1 ;; esac
+    if [ "$n" -gt "$can" ]; then
+      why=${needs#* }
+      die "$want can't read this Pylon's settings: $why. Remove that first, or restore a backup taken before it."
+    fi
+  fi
+  log "going back from ${current:-nothing} to $want"
+  progress verify 30
+else
+  log "downloading $name"
+  progress download 15
+  curl -fsSL -o "$tmp/$name.tar.gz" "$RELEASES/download/$want/$name.tar.gz" || die "download failed"
+  curl -fsSL -o "$tmp/SHA256SUMS" "$RELEASES/download/$want/SHA256SUMS" || die "checksum download failed"
+  progress verify 35
+  ( cd "$tmp" && grep " $name.tar.gz\$" SHA256SUMS | sha256sum -c --status - ) || die "checksum mismatch for $name.tar.gz; not installing"
+  tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
+  new=$tmp/$name/pylon-linux-$arch
+  [ "$("$new" version 2>/dev/null)" = "pylon $want" ] || die "downloaded binary doesn't report $want"
+  log "checked $name against SHA256SUMS"
+fi
+progress backup 45
 
 # Back up Pylon's data first: the files at the top of the data dir (config,
 # its key, jobs' history, audit and error logs, connector, sessions), not the
@@ -156,19 +243,38 @@ take_backup() {
 }
 take_backup || die "couldn't back up $DATA before updating (is the disk full?); not updating"
 [ -n "$backup" ] && log "backed up data to $backup"
+progress install 60
+
+# Keep the version being replaced, so the Updates page can go back to it,
+# with the config layout it reads. The newest KEEP_VERSIONS are kept.
+keep_version() {
+  case "$current" in v[0-9]*) ;; *) return 0 ;; esac
+  [ -x "$BIN" ] || return 0
+  mkdir -p "$VERSIONS" && chmod 700 "$VERSIONS" || return 0
+  cp -p "$BIN" "$VERSIONS/pylon-$current.part" && mv -f "$VERSIONS/pylon-$current.part" "$VERSIONS/pylon-$current" || return 0
+  touch "$VERSIONS/pylon-$current"
+  schema_of "$BIN" > "$VERSIONS/pylon-$current.schema"
+  # shellcheck disable=SC2012 # names are pylon-vX.Y.Z, no spaces
+  ls -1t "$VERSIONS"/pylon-v* 2>/dev/null | sed '/\.schema$/d; /\.part$/d' | tail -n +$((KEEP_VERSIONS + 1)) | while read -r old; do
+    rm -f "$old" "$old.schema"
+  done
+  log "kept $current for going back"
+}
+keep_version
 
 # Swap atomically, keeping the old binary for rollback.
 [ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
 install -m 0755 "$new" "$BIN.new" && mv -f "$BIN.new" "$BIN"
 
-# Ship updated helper files from the release too.
+# Ship updated helper files from the release too (not when going back: the
+# newer helpers keep working with an older Pylon).
 changed=0
-for f in pylon.service pylon-update.service pylon-update.timer; do
+[ "$rollback" = 1 ] || for f in pylon.service pylon-update.service pylon-update.timer; do
   if [ -f "$tmp/$name/$f" ] && ! cmp -s "$tmp/$name/$f" "$UNITS/$f"; then
     install -m 0644 "$tmp/$name/$f" "$UNITS/$f"; changed=1
   fi
 done
-[ -f "$tmp/$name/pylon-update.sh" ] && install -m 0755 "$tmp/$name/pylon-update.sh" "$SBIN/pylon-update"
+[ "$rollback" = 0 ] && [ -f "$tmp/$name/pylon-update.sh" ] && install -m 0755 "$tmp/$name/pylon-update.sh" "$SBIN/pylon-update"
 [ "$changed" = 1 ] && systemctl daemon-reload
 
 # healthy: Pylon came back. A hub answers on HEALTH_URL; an agent has no web
@@ -187,16 +293,38 @@ healthy() {
   return 1
 }
 
+# After going back, automatic updates stay off until an admin resumes them
+# (Updates page), or they'd reinstall the version just left.
+hold() {
+  [ "$rollback" = 1 ] || return 0
+  systemctl disable --now pylon-update.timer >/dev/null 2>&1 || true
+  echo "$want" > "$DATA/update-hold"
+  log "automatic updates paused until resumed on the Updates page"
+}
+
 if ! systemctl is-enabled --quiet pylon 2>/dev/null; then
   log "installed $want (service not enabled, not restarting)"
+  hold
+  progress finished 100 true true "installed $want (the service isn't enabled, so it wasn't restarted)"
   state updated "installed $want (the service isn't enabled, so it wasn't restarted)"
   exit 0
 fi
+log "restarting Pylon"
+progress restart 75
 restarted=$(date +%s)
 systemctl restart pylon
+progress health 88
 if healthy; then
   rm -f "$DATA/update-failed"
+  if [ "$rollback" = 1 ]; then
+    hold
+    log "went back ${current:-nothing} -> $want"
+    progress finished 100 true true "went back from ${current:-nothing} to $want; automatic updates are paused"
+    state went-back "went back from ${current:-nothing} to $want; automatic updates are paused until resumed"
+    exit 0
+  fi
   log "updated ${current:-nothing} -> $want"
+  progress finished 100 true true "updated ${current:-nothing} to $want"
   state updated "updated ${current:-nothing} -> $want"
   exit 0
 fi
@@ -210,7 +338,13 @@ if [ -x "$BIN.prev" ]; then
     tar -xzf "$backup" -C "$DATA" && log "restored data from $backup"
   fi
   systemctl restart pylon
+  if [ "$rollback" = 1 ]; then
+    progress failed 100 true false "$want didn't start (checked $where), so ${current:-the previous version} was put back"
+    state error "going back to $want failed: it didn't start (checked $where), so ${current:-the previous version} was put back"
+    exit 1
+  fi
   mkdir -p "$DATA" && echo "$want" > "$DATA/update-failed"
+  progress failed 100 true false "$want didn't start (checked $where), so ${current:-the previous version} was put back"
   state rolled-back "$want didn't start (checked $where), so ${current:-the previous version} was put back; $want is skipped until a newer release"
   exit 1
 fi

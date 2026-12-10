@@ -1,12 +1,44 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, CircleMinus, Globe } from 'lucide-react'
+import { BellRing, BookOpen, CheckCircle2, CircleMinus, Globe, Shield, SlidersHorizontal, ToggleLeft } from 'lucide-react'
 import { Save } from 'lucide-react'
 import { api, Settings as S } from '../api'
 import { useMe } from '../App'
 import { Callout, Card, Field, Spinner, useToast, usePoll } from '../ui'
 import TwoStepCard from './TwoStep'
+import { AlertsCard, AllSessionsCard, DevicesCard, EmailCard, FeaturesCard, KnowledgeBankCard, MaintenanceCard } from './AdminCards'
 
-export default function Settings() {
+const TABS = [
+  { id: 'general', label: 'General', icon: SlidersHorizontal },
+  { id: 'security', label: 'Sign-in & devices', icon: Shield },
+  { id: 'alerts', label: 'Email & alerts', icon: BellRing, right: 'configure' },
+  { id: 'features', label: 'Features & maintenance', icon: ToggleLeft },
+  { id: 'knowledge', label: 'Knowledge Bank', icon: BookOpen, right: 'configure' },
+] as const
+
+export default function Settings({ tab, go }: { tab: string; go: (to: string) => void }) {
+  const me = useMe()
+  const tabs = TABS.filter((t) => !('right' in t) || me.rights[t.right])
+  const cur = tabs.some((t) => t.id === tab) ? tab : 'general'
+  return (
+    <div className="stack" style={{ maxWidth: 900 }}>
+      <div className="page-head"><div><h1>Settings</h1><p>Pylon {me.version} on {me.node}</p></div></div>
+      <div className="tabs" role="tablist">
+        {tabs.map((t) => (
+          <button key={t.id} role="tab" aria-selected={cur === t.id} className={cur === t.id ? 'on' : ''} onClick={() => go('settings/' + t.id)}>
+            <t.icon size={15} />{t.label}
+          </button>
+        ))}
+      </div>
+      {cur === 'security' ? <><TwoStepCard /><DevicesCard />{me.rights.users && <AllSessionsCard />}</>
+        : cur === 'alerts' ? <><AlertsCard /><EmailCard /></>
+        : cur === 'features' ? <><MaintenanceCard /><FeaturesCard /></>
+        : cur === 'knowledge' ? <KnowledgeBankCard />
+        : <General />}
+    </div>
+  )
+}
+
+function General() {
   const me = useMe()
   const toast = useToast()
   const st = usePoll(() => api<S>('/api/settings'), 0)
@@ -19,8 +51,7 @@ export default function Settings() {
   const set = (p: Partial<S>) => setF({ ...f, ...p })
 
   return (
-    <div className="stack" style={{ maxWidth: 820 }}>
-      <div className="page-head"><div><h1>Settings</h1><p>Pylon {me.version} on {me.node}</p></div></div>
+    <div className="stack">
       <Card title="Your access">
         <div className="stack" style={{ gap: 10 }}>
           <div className="small">Signed in as <b>{me.user}</b> · <b>{me.role}</b>. Each right comes from a Proxmox privilege on <code>/</code>, set under <b>Datacenter → Permissions</b>. Changes there apply within an hour, or straight away when you sign in again.</div>
@@ -37,7 +68,6 @@ export default function Settings() {
           </table>
         </div>
       </Card>
-      <TwoStepCard />
       <Card title="API token for scheduled backups">
         <div className="stack" style={{ gap: 14 }}>
           {f.hasApiToken && !warning ? (
