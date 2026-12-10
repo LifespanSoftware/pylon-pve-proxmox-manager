@@ -9,6 +9,8 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
 ### Before you upgrade
 
 - **Two-step sign-in** is Proxmox's own two-factor authentication, set up
@@ -121,6 +123,13 @@ entry before tagging. The release workflow fails if the tag has no section.
   (waiting for an admin like other requests); `scheduled_jobs` includes the
   full list of background jobs.
 
+### Fixed
+
+- **Check now** on the Updates page says what it found (up to date, a new
+  release, or why it couldn't check) and shows it's working. Before, it
+  gave no sign, and after one click the page asked GitHub every 10 seconds,
+  which could run into GitHub's hourly limit.
+
 ### Try it
 
 - Backups → Targets → Add local folder, pick an existing folder, press Test,
@@ -138,6 +147,8 @@ entry before tagging. The release workflow fails if the tag has no section.
   reopen.
 - Run `pylon-update --force` on a node and check
   `/var/lib/pylon/update-backups/` and the Updates page for the new backup.
+- System → Updates → Check now: a message says it's up to date (or which
+  release is available).
 - System → Updates → Update now: the steps tick off, "Restarting…" shows
   while Pylon is down, and the page reloads on the new version with the
   result.
@@ -605,7 +616,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.4.0...v0.5.0
