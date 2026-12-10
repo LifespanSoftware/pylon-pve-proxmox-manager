@@ -79,7 +79,7 @@ export default function Cleanup() {
   return (
     <div className="stack" style={{ maxWidth: 960 }}>
       <div className="page-head">
-        <div><h1>Host cleanup</h1><p>Frees disk space on your Proxmox nodes: old logs and old local vzdump backups. Nothing in your S3 buckets is touched.</p></div>
+        <div><h1>Host cleanup</h1><p>Frees disk space on your Proxmox nodes: old logs and old local vzdump backups. Nothing in your backup targets is touched.</p></div>
         {s.nodes.length > 1 && <Segmented value={sel.node} options={s.nodes.map((n) => ({ value: n.node, label: n.node + (n.role === 'agent' && !n.connected ? ' (offline)' : '') }))} onChange={pick} />}
       </div>
 

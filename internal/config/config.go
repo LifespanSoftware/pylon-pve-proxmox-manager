@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -32,9 +33,26 @@ type PVE struct {
 	VzdumpPath string `json:"vzdumpPath,omitempty"`
 }
 
+// Target kinds: where a target keeps its backups. All use the same layout.
+const (
+	TargetS3     = "s3"     // an S3-compatible bucket
+	TargetFolder = "folder" // a folder on the node: a local disk or something already mounted
+	TargetSMB    = "smb"    // an SMB share Pylon mounts itself
+)
+
 type Target struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Kind is s3 (also when empty, for targets from before 0.8), folder or smb.
+	Kind string `json:"kind,omitempty"`
+	// Path is a folder target's absolute path on the node.
+	Path string `json:"path,omitempty"`
+	// Share is an SMB target's //server/share. AccessKey and SecretKey hold
+	// its user name and password; Domain is optional.
+	Share      string `json:"share,omitempty"`
+	Domain     string `json:"domain,omitempty"`
+	SMBVersion string `json:"smbVersion,omitempty"` // e.g. 3.0; empty lets the client choose
+
 	Endpoint  string `json:"endpoint"` // host[:port], no scheme
 	Region    string `json:"region,omitempty"`
 	Bucket    string `json:"bucket"`
@@ -309,6 +327,33 @@ func NewID(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// KindOf is the target's kind, s3 when unset.
+func (t Target) KindOf() string {
+	if t.Kind == "" {
+		return TargetS3
+	}
+	return t.Kind
+}
+
+// Where is a short description of where the target stores files, for logs
+// and the audit log.
+func (t Target) Where() string {
+	sub := strings.Trim(t.Prefix, "/")
+	join := func(base string) string {
+		if sub == "" {
+			return base
+		}
+		return strings.TrimRight(base, "/") + "/" + sub
+	}
+	switch t.KindOf() {
+	case TargetFolder:
+		return join(t.Path)
+	case TargetSMB:
+		return join(t.Share)
+	}
+	return join("s3://"+t.Bucket) + " (" + t.Endpoint + ")"
 }
 
 func (c Config) Target(id string) (Target, bool) {

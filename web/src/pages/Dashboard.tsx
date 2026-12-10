@@ -40,7 +40,7 @@ export default function Dashboard({ go }: { go: (to: string) => void }) {
 
       {ov.data && ov.data.targets === 0 && (
         <Callout tone="info">
-          No off-site backups yet. <a href="#/backups/targets">Add an S3 bucket</a> and a job to start protecting your guests.
+          No off-site backups yet. <a href="#/backups/targets">Add a backup target</a> (S3, a folder or an SMB share) and a job to start protecting your guests.
         </Callout>
       )}
 

@@ -78,10 +78,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             </select>
           </Field>
           {needOtp && (
-            <Field label="Two-factor code" hint="Your account has TOTP enabled.">
+            <Field label="Code from your authenticator app" hint="Or one of your recovery codes, if you don't have your phone.">
               <div className="search">
                 <KeyRound size={15} />
-                <input className="input" style={{ width: '100%' }} value={otp} onChange={(e) => setOtp(e.target.value)} inputMode="numeric" autoFocus />
+                <input className="input" style={{ width: '100%' }} value={otp} onChange={(e) => setOtp(e.target.value)} autoComplete="one-time-code" spellCheck={false} autoFocus />
               </div>
             </Field>
           )}

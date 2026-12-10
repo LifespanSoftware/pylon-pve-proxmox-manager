@@ -4,6 +4,7 @@ import { Save } from 'lucide-react'
 import { api, Settings as S } from '../api'
 import { useMe } from '../App'
 import { Callout, Card, Field, Spinner, useToast, usePoll } from '../ui'
+import TwoStepCard from './TwoStep'
 
 export default function Settings() {
   const me = useMe()
@@ -36,6 +37,7 @@ export default function Settings() {
           </table>
         </div>
       </Card>
+      <TwoStepCard />
       <Card title="API token for scheduled backups">
         <div className="stack" style={{ gap: 14 }}>
           {f.hasApiToken && !warning ? (

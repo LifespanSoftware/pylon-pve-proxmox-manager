@@ -77,24 +77,10 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 
 ### Core
 
-- **Error log with Resolve (M):** server and browser errors grouped by
-  fingerprint, with a count, first and last seen, and the stack. Resolve marks
-  one fixed and it reopens by itself if it happens again. The connector's
-  `recent_errors` and `error_details` then read this log (today they only see
-  failed runs and audit entries). Copy GameHubbie
-  (`src/components/AdminErrorLog.tsx`) and Mileage Tracker
-  (`server/src/errors.js`).
-- **Local folder and SMB share targets (M):** back up to a local or mounted
-  folder and to an SMB share as well as S3, each with a Test button, and the
-  same retention and restore as S3 targets. Copy Knowledge Bank or Marquee
-  (`src/backup.js`).
-- **Two-step sign-in (M):** an authenticator app plus recovery codes in
-  Pylon, through Proxmox's TFA API, and an admin can reset it for a user.
-  Copy Knowledge Bank (`src/auth.ts`, `src/passkeys.ts`).
-- **Scheduled jobs page (S):** one page listing every background job (backup
-  jobs, backup checks, host cleanup, host config backup, update checks) with
-  last run, next run, result and "Run now". Copy CMS
-  (`src/pages/AdminScheduledJobs.tsx`) or DueBright.
+Done (unreleased): error log with Resolve, local folder and SMB share targets,
+two-step sign-in, the scheduled jobs page, and a backup before every update.
+Still to do:
+
 - **Read-only API key for the Knowledge Bank (S):** a key the bank can use to
   show Pylon's backup health on its Proxmox page, without the OAuth connector.
 - **Daily checklist (M):** each release section in `CHANGELOG.md` ends with
@@ -130,15 +116,12 @@ apply. Pylon has no AI, so the Knowledge Bank item is feedback and facts only.
 Pylon already has most of this: the Updates page (`web/src/pages/Updates.tsx`)
 checks and installs, automatic updates are on by default (`pylon-update.timer`,
 05:15), a failed start rolls back by itself and skips that version, and it waits
-while a backup or restore runs. Still missing:
+while a backup or restore runs, and it backs up Pylon's data first (keeping
+the newest five, and putting it back on a failed start). Still missing:
 
 - **App updates: update time on the Updates page (S):** only the on/off switch is on the
   Updates page; the time is fixed in `deploy/pylon-update.timer`. Let an admin
   set the time (and time zone) there. Copy DueBright or Mileage Tracker.
-- **App updates: config backup first (S):** copy Pylon's config and data
-  directory (jobs, targets, encrypted secrets) before every update
-  and keep the last few, so going back also restores the settings from just
-  before. Copy Mileage Tracker (`scripts/proxmox/mileage-update.sh`).
 - **App updates: Go back to this version (M):** today only `pylon.prev` is kept,
   for the automatic go-back. Keep at least the last 3 binaries and list them on
   the Updates page, each with "Go back to this version" (the shell already has

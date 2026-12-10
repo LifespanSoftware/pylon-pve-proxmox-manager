@@ -1,6 +1,6 @@
 # Pylon
 
-**A modern web UI for Proxmox VE, with a built-in S3 backup client.**
+**A modern web UI for Proxmox VE, with a built-in backup client for S3, local folders and SMB shares.**
 
 Pylon runs on your Proxmox node next to the stock UI. It gives you a fast, clean console for nodes, VMs and containers. It also does something Proxmox VE can't do by itself: it streams `vzdump` backups straight into **any S3-compatible bucket** (AWS S3, Cloudflare R2, Backblaze B2, Wasabi, MinIO…), with optional client-side encryption and PBS-style retention.
 
@@ -19,6 +19,9 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - Signs in with your existing Proxmox account (PAM or PVE realm, TOTP supported). Every action goes through the PVE API as *you*, so Proxmox's own permissions apply. Sign-ins survive Pylon restarts and updates.
 - **Rights from Proxmox privileges** on `/`: `VM.Backup` runs backups, `VM.Allocate` restores, `Sys.Modify` changes targets, jobs and settings, `Sys.Audit` reads the audit log. Settings → *Your access* shows what you have.
 - **Host cleanup**: preview and delete old rotated logs, archived journal files, Proxmox task logs and old local vzdump backups on the node (keeping the newest per guest), by hand or daily. S3 is never touched.
+- **Two-step sign-in**: set up an authenticator app and recovery codes in Settings (Proxmox's own two-factor authentication, so the codes work in Proxmox too); an admin can reset it for someone from Users.
+- **Errors**: server, background and browser errors grouped by fingerprint, with a count, first and last seen and the stack. Resolve one and it reopens by itself if it happens again.
+- **Scheduled jobs**: every background job in one list with last run, result, next run and Run now.
 - **Audit log** of sign-ins, changes to jobs, targets and settings, backups and restores started by hand, and deletions, with filters and CSV export. Secrets are never written to it.
 
 **S3 backups**
@@ -32,7 +35,8 @@ It is a single ~10 MB Go binary with the web app embedded. It needs no database 
 - **Run history** with live per-guest progress and a log, plus cancel. Finished runs can be deleted one at a time, or all failed runs at once.
 - **Backup checks without restoring**: Pylon downloads an archive and checks its size and SHA-256 against the manifest, that it decrypts (when it has the key), decompresses, and that the VM image or container archive inside reads through. Run it on one backup or the latest of each guest, or after every upload with a job option.
 - **Manifest per backup** (SHA-256, guest name, job, encryption, duration) stored next to the archive.
-- Provider presets with a **Test connection** button that checks real write access.
+- Provider presets with a **Test** button that checks real write access.
+- **Local folder and SMB share targets** besides S3: a second disk, a USB drive or anything mounted, or a Windows/NAS share that Pylon mounts itself. Same layout, retention, checks and restores, each with a Test button.
 - **ISO & template library** in S3: upload install images and container templates from any node, send them to any node's storage, checked by SHA-256.
 - **Host config backup**: a daily encrypted copy of each node's `/etc/pve`, network, SSH host keys, apt sources, package list and more, with a restore guide inside.
 
@@ -126,7 +130,8 @@ A systemd timer (`pylon-update.timer`) runs `pylon-update` once a day at a rando
 - installs the latest **stable** release only (never pre-releases) and never downgrades;
 - verifies the download against the release's `SHA256SUMS` before installing anything;
 - **waits** if a backup or restore is running, and tries again the next day;
-- restarts Pylon and checks it answers; if not, it **rolls back** to the previous version and skips that release until a newer one is out.
+- **backs up Pylon's data** (settings, jobs, history, logs, the secret key) to `/var/lib/pylon/update-backups/` first, keeps the newest five (`PYLON_UPDATE_BACKUPS` in `/etc/default/pylon`), and doesn't update if it can't;
+- restarts Pylon and checks it answers; if not, it **rolls back** to the previous version, puts the data back from that backup, and skips that release until a newer one is out.
 
 Run it yourself any time:
 

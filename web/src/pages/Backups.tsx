@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { ArchiveRestore, CalendarClock, Disc3, Download, ServerCog, Upload, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, KeyRound, ListChecks, Lock, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
-import { api, Backup, Job, Manifest, OptionSpec, Run, Target, Verification, VzdumpOption } from '../api'
+import { ArchiveRestore, CalendarClock, Disc3, Download, ServerCog, Upload, CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion, CloudUpload, Copy, Database, FileText, FolderOpen, KeyRound, ListChecks, Lock, Network, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Square, Trash2, X, XCircle } from 'lucide-react'
+import { api, Backup, Job, Manifest, OptionSpec, Run, Target, TARGET_KINDS, targetWhere, Verification, VzdumpOption } from '../api'
 import { buildSchedule, DAY_NAMES, describeSchedule, EVERY_HOURS, Freq, hhmm, parseSchedule, Schedule, WEEK_ORDER } from '../schedule'
 import { useMe, useResources } from '../App'
 import { useBackupNodes } from './Nodes'
@@ -10,7 +10,7 @@ import { ago, bytes, Callout, Card, Confirm, dateTime, duration, Empty, Field, G
 export default function Backups({ tab, go }: { tab: string; go: (to: string) => void }) {
   const tabs = [
     { id: 'jobs', label: 'Jobs', icon: CalendarClock },
-    { id: 'targets', label: 'S3 targets', icon: Database },
+    { id: 'targets', label: 'Targets', icon: Database },
     { id: 'snapshots', label: 'Restore', icon: ArchiveRestore },
     { id: 'history', label: 'History', icon: ListChecks },
   ]
@@ -18,8 +18,8 @@ export default function Backups({ tab, go }: { tab: string; go: (to: string) => 
     <div>
       <div className="page-head">
         <div>
-          <h1>S3 Backups</h1>
-          <p>vzdump streamed straight to object storage, optionally encrypted, pruned automatically</p>
+          <h1>Backups</h1>
+          <p>vzdump streamed straight to an S3 bucket, a folder or an SMB share, optionally encrypted, pruned automatically</p>
         </div>
       </div>
       <div className="tabs" role="tablist">
@@ -65,7 +65,7 @@ function JobsTab({ go }: { go: (to: string) => void }) {
   if (targets.data && targets.data.length === 0) {
     return (
       <Card>
-        <Empty icon={<Database size={20} />} title="Add an S3 bucket first" action={me.rights.configure && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add S3 target</button>}>
+        <Empty icon={<Database size={20} />} title="Add a backup target first" action={me.rights.configure && <button className="btn primary" onClick={() => go('backups/targets')}><Plus size={15} />Add a target</button>}>
           Backups go to any S3-compatible object store: AWS S3, Cloudflare R2, Backblaze B2, Wasabi or your own MinIO.
         </Empty>
       </Card>
@@ -181,9 +181,9 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
       {err && <Callout tone="err">{err}</Callout>}
       <div className="form-grid">
         <Field label="Name"><input className="input" value={j.name} onChange={(e) => set({ name: e.target.value })} placeholder="Nightly production" autoFocus /></Field>
-        <Field label="S3 target">
+        <Field label="Target">
           <select className="select input" value={j.targetId} onChange={(e) => set({ targetId: e.target.value })}>
-            {targets.map((t) => <option key={t.id} value={t.id}>{t.name} · {t.bucket}</option>)}
+            {targets.map((t) => <option key={t.id} value={t.id}>{t.name} · {targetWhere(t)}</option>)}
           </select>
         </Field>
         <div className="full"><ScheduleEditor value={j.schedule} onChange={(schedule) => set({ schedule })} /></div>
@@ -286,6 +286,12 @@ const PROVIDERS: { id: string; name: string; endpoint: string; region: string; u
   { id: 'custom', name: 'Other S3-compatible', endpoint: '', region: '', useSSL: true, pathStyle: false, hint: '' },
 ]
 
+const NEW_TARGET: Record<'s3' | 'folder' | 'smb', Target> = {
+  s3: { id: '', kind: 's3', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false },
+  folder: { id: '', kind: 'folder', name: 'Local folder', path: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false },
+  smb: { id: '', kind: 'smb', name: 'SMB share', share: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false },
+}
+
 function TargetsTab() {
   const me = useMe()
   const toast = useToast()
@@ -298,30 +304,34 @@ function TargetsTab() {
     setTesting(t.id)
     try {
       const r = await api('/api/targets/test', { body: { id: t.id } })
-      r.ok ? toast('ok', `${t.name}: connected, can read and write`) : toast('err', `${t.name}: ${r.error}`)
+      r.ok ? toast('ok', `${t.name}: reachable, can read and write`) : toast('err', `${t.name}: ${r.error}`)
     } finally { setTesting('') }
   }
 
   return (
     <div className="stack">
-      <div className="row">
+      <div className="row wrap">
         <span className="muted">{targets.data?.length ?? 0} targets</span>
         <div className="spacer" />
-        {me.rights.configure && <button className="btn primary" onClick={() => setEdit({ id: '', name: '', endpoint: '', bucket: '', accessKey: '', useSSL: true, pathStyle: false })}><Plus size={15} />Add S3 target</button>}
+        {me.rights.configure && <>
+          <button className="btn" onClick={() => setEdit(NEW_TARGET.folder)}><FolderOpen size={15} />Add local folder</button>
+          <button className="btn" onClick={() => setEdit(NEW_TARGET.smb)}><Network size={15} />Add SMB share</button>
+          <button className="btn primary" onClick={() => setEdit(NEW_TARGET.s3)}><Plus size={15} />Add S3 bucket</button>
+        </>}
       </div>
       {!targets.data ? <Spinner /> : targets.data.length === 0 ? (
-        <Card><Empty icon={<Database size={20} />} title="No S3 targets">Add an S3-compatible bucket to send backups to.</Empty></Card>
+        <Card><Empty icon={<Database size={20} />} title="No backup targets">Add an S3-compatible bucket, a folder on the node (a local or mounted disk) or an SMB share to send backups to.</Empty></Card>
       ) : (
         <Card flush>
           <table className="table">
-            <thead><tr><th>Name</th><th>Endpoint</th><th>Bucket / prefix</th><th>Access key</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Kind</th><th>Where</th><th>Account</th><th /></tr></thead>
             <tbody>
               {targets.data.map((t) => (
                 <tr key={t.id}>
-                  <td><div className="guest-name"><div className="guest-icon"><Database size={15} /></div>{t.name}</div></td>
-                  <td className="mono muted">{t.useSSL ? 'https://' : 'http://'}{t.endpoint}</td>
-                  <td className="mono">{t.bucket}{t.prefix ? <span className="muted">/{t.prefix.replace(/^\/|\/$/g, '')}</span> : ''}</td>
-                  <td className="mono muted">{t.accessKey.slice(0, 6)}…</td>
+                  <td><div className="guest-name"><div className="guest-icon">{t.kind === 'folder' ? <FolderOpen size={15} /> : t.kind === 'smb' ? <Network size={15} /> : <Database size={15} />}</div>{t.name}</div></td>
+                  <td className="muted">{TARGET_KINDS[t.kind || 's3']}</td>
+                  <td className="mono">{t.kind === 'folder' || t.kind === 'smb' ? targetWhere(t) : <>{t.bucket}{t.prefix ? <span className="muted">/{t.prefix.replace(/^\/|\/$/g, '')}</span> : ''}<div className="small muted">{t.useSSL ? 'https://' : 'http://'}{t.endpoint}</div></>}</td>
+                  <td className="mono muted">{t.kind === 'folder' ? '—' : t.kind === 'smb' ? (t.accessKey ? (t.domain ? t.domain + '\\' : '') + t.accessKey : 'guest') : t.accessKey.slice(0, 6) + '…'}</td>
                   <td className="actions">
                     <button className="btn sm" onClick={() => test(t)} disabled={testing === t.id}>{testing === t.id ? <Spinner /> : <CheckCircle2 size={13} />}Test</button>
                     {me.rights.configure && <>
@@ -336,7 +346,7 @@ function TargetsTab() {
         </Card>
       )}
       {edit && <TargetModal target={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); targets.reload() }} />}
-      {del && <Confirm title={`Remove “${del.name}”?`} danger confirm="Remove target" body="Pylon forgets this bucket. Backups already in it are not deleted." onClose={() => setDel(null)}
+      {del && <Confirm title={`Remove “${del.name}”?`} danger confirm="Remove target" body="Pylon forgets this target. Backups already in it are not deleted." onClose={() => setDel(null)}
         onConfirm={async () => { try { await api(`/api/targets/${del.id}`, { method: 'DELETE' }); toast('ok', 'Target removed'); targets.reload() } catch (e: any) { toast('err', e.message) } }} />}
     </div>
   )
@@ -345,6 +355,7 @@ function TargetsTab() {
 function TargetModal({ target, onClose, onSaved }: { target: Target; onClose: () => void; onSaved: () => void }) {
   const toast = useToast()
   const [t, setT] = useState<Target>({ ...target, secretKey: '' })
+  const kind = t.kind || 's3'
   const [provider, setProvider] = useState(target.id ? 'custom' : 'aws')
   const [err, setErr] = useState('')
   const [test, setTest] = useState<{ ok: boolean; error?: string } | null>(null)
@@ -355,16 +366,16 @@ function TargetModal({ target, onClose, onSaved }: { target: Target; onClose: ()
   tRef.current = t
 
   useEffect(() => {
-    if (target.id) return
+    if (target.id || kind !== 's3') return
     const p = PROVIDERS.find((x) => x.id === provider)!
     const x0 = tRef.current
     const presetName = !x0.name || PROVIDERS.some((q) => q.name === x0.name)
     setT((x) => ({ ...x, endpoint: p.endpoint.includes('<') ? '' : p.endpoint, region: p.region, useSSL: p.useSSL, pathStyle: p.pathStyle, name: presetName ? (p.id !== 'custom' ? p.name : '') : x.name }))
-  }, [provider, target.id])
+  }, [provider, target.id, kind])
 
   const doTest = async () => {
     setBusy('test')
-    try { setTest(await api('/api/targets/test', { body: t })) } finally { setBusy('') }
+    try { setTest(await api('/api/targets/test', { body: t })) } catch (e: any) { setTest({ ok: false, error: e.message }) } finally { setBusy('') }
   }
   const save = async () => {
     setBusy('save')
@@ -376,17 +387,39 @@ function TargetModal({ target, onClose, onSaved }: { target: Target; onClose: ()
     } catch (e: any) { setErr(e.message) } finally { setBusy('') }
   }
 
+  const title = t.id ? `Edit ${target.name}` : kind === 'folder' ? 'Add a local folder' : kind === 'smb' ? 'Add an SMB share' : 'Add an S3 bucket'
   return (
-    <Modal wide title={t.id ? `Edit ${target.name}` : 'Add S3 target'} onClose={onClose} footer={
+    <Modal wide title={title} onClose={onClose} footer={
       <>
-        {test && (test.ok ? <span className="badge ok" style={{ marginRight: 'auto' }}><CheckCircle2 size={13} />Connected · read & write OK</span> : <span className="badge err ellipsis" style={{ marginRight: 'auto', maxWidth: 380 }} title={test.error}><XCircle size={13} />{test.error}</span>)}
-        <button className="btn" onClick={doTest} disabled={!!busy}>{busy === 'test' && <Spinner />}Test connection</button>
+        {test && (test.ok ? <span className="badge ok" style={{ marginRight: 'auto' }}><CheckCircle2 size={13} />Reachable · read & write OK</span> : <span className="badge err ellipsis" style={{ marginRight: 'auto', maxWidth: 380 }} title={test.error}><XCircle size={13} />{test.error}</span>)}
+        <button className="btn" onClick={doTest} disabled={!!busy}>{busy === 'test' && <Spinner />}Test</button>
         <button className="btn primary" onClick={save} disabled={!!busy}>{busy === 'save' && <Spinner />}Save</button>
       </>
     }>
       {err && <Callout tone="err">{err}</Callout>}
+      {kind === 'folder' && <>
+        <div className="small muted">A folder on the node Pylon runs on: a second disk, a USB drive or anything you've already mounted (NFS, a Proxmox storage under /mnt/pve/…). Backups use the same layout as a bucket, with the same retention, checks and restores. On other nodes, the agent uses the same path there.</div>
+        <div className="form-grid">
+          <Field label="Display name"><input className="input" value={t.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label="Folder" hint="A full path that already exists. Pylon won't create it, so a disk that isn't mounted can't fill up the node."><input className="input mono" value={t.path || ''} onChange={(e) => set({ path: e.target.value })} placeholder="/mnt/backups" autoFocus /></Field>
+          <Field label="Subfolder" hint="Optional"><input className="input mono" value={t.prefix || ''} onChange={(e) => set({ prefix: e.target.value })} placeholder="pylon" /></Field>
+        </div>
+      </>}
+      {kind === 'smb' && <>
+        <div className="small muted">A Windows or NAS share. Pylon mounts it itself (with mount.cifs, which Proxmox VE includes) when it needs it, and the password is stored encrypted.</div>
+        <div className="form-grid">
+          <Field label="Display name"><input className="input" value={t.name} onChange={(e) => set({ name: e.target.value })} /></Field>
+          <Field label="Share" hint="//server/share or \\server\share"><input className="input mono" value={t.share || ''} onChange={(e) => set({ share: e.target.value })} placeholder="//nas.lan/backups" autoFocus /></Field>
+          <Field label="Subfolder" hint="Optional folder inside the share"><input className="input mono" value={t.prefix || ''} onChange={(e) => set({ prefix: e.target.value })} placeholder="pylon" /></Field>
+          <Field label="User name" hint="Blank to connect as a guest"><input className="input mono" value={t.accessKey} onChange={(e) => set({ accessKey: e.target.value })} autoComplete="off" /></Field>
+          <Field label="Password" hint={target.hasSecret ? 'Leave blank to keep the saved password.' : undefined}><input className="input mono" type="password" value={t.secretKey || ''} onChange={(e) => set({ secretKey: e.target.value })} autoComplete="new-password" /></Field>
+          <Field label="Domain" hint="Optional, e.g. WORKGROUP"><input className="input mono" value={t.domain || ''} onChange={(e) => set({ domain: e.target.value })} /></Field>
+          <Field label="SMB version" hint="Blank lets the node choose; try 3.0 or 2.1 for older NAS boxes"><input className="input mono" value={t.smbVersion || ''} onChange={(e) => set({ smbVersion: e.target.value })} placeholder="3.0" /></Field>
+        </div>
+      </>}
+      {kind === 's3' && <>
       {!t.id && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0,1fr))', gap: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
           {PROVIDERS.map((p) => (
             <button key={p.id} type="button" className="card" onClick={() => setProvider(p.id)} style={{ padding: '10px 12px', textAlign: 'left', cursor: 'pointer', borderColor: provider === p.id ? 'var(--accent)' : undefined, boxShadow: provider === p.id ? '0 0 0 3px var(--accent-soft)' : undefined }}>
               <b style={{ fontSize: 13 }}>{p.name}</b>
@@ -412,6 +445,7 @@ function TargetModal({ target, onClose, onSaved }: { target: Target; onClose: ()
           </div>
         </Field>
       </div>
+      </>}
     </Modal>
   )
 }

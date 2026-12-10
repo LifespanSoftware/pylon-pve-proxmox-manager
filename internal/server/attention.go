@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/errlog"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/s3store"
 	"github.com/pylon-ve/pylon/internal/updates"
@@ -58,7 +60,8 @@ func (s *Server) targetReachable(ctx context.Context, id string) string {
 	if !found {
 		return ""
 	}
-	if st, err := s3store.New(t); err != nil {
+	started := time.Now()
+	if st, err := s3store.NewContext(ctx, t); err != nil {
 		msg = err.Error()
 	} else {
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -69,8 +72,17 @@ func (s *Server) targetReachable(ctx context.Context, id string) string {
 		}
 	}
 	tc.mu.Lock()
+	if tc.m == nil {
+		tc.m = map[string]targetCheck{}
+	}
 	tc.m[id] = targetCheck{at: time.Now(), err: msg}
 	tc.mu.Unlock()
+	var err error
+	if msg != "" {
+		err = fmt.Errorf("%s: %s", t.Name, msg)
+		s.recordJob("Target check: "+t.Name, errors.New(msg))
+	}
+	s.chores.record(schedTargets, started, err, "last checked: "+t.Name)
 	return msg
 }
 
@@ -87,6 +99,28 @@ func (s *Server) attentionItems(ctx context.Context, auth pve.Auth) []attentionI
 	now := time.Now()
 	out := []attentionItem{}
 	add := func(it attentionItem) { out = append(out, it) }
+
+	// Pylon's own faults in the error log (failed backups have their own items below).
+	if s.Errors != nil {
+		var own []errlog.Group
+		for _, src := range []string{errlog.Server, errlog.Browser} {
+			own = append(own, s.Errors.List(errlog.Filter{Source: src}, 0)...)
+		}
+		if len(own) > 0 {
+			reopened := 0
+			for _, g := range own {
+				if g.Reopened > 0 {
+					reopened++
+				}
+			}
+			title := fmt.Sprintf("%s in the error log", plural(len(own), "open error"))
+			detail := short(own[0].Message)
+			if reopened > 0 {
+				detail = fmt.Sprintf("%d came back after being resolved. Latest: %s", reopened, detail)
+			}
+			add(attentionItem{ID: "errors", Level: "warn", Title: title, Detail: detail, Link: "errors"})
+		}
+	}
 
 	// Backup jobs: the last run failed, or a scheduled run didn't happen.
 	scheduled := false
@@ -180,7 +214,7 @@ func (s *Server) attentionItems(ctx context.Context, auth pve.Auth) []attentionI
 				Detail: "Guests " + strings.Join(bad, ", "), Link: "backups/snapshots"})
 		}
 		if msg := s.targetReachable(ctx, t.ID); msg != "" {
-			add(attentionItem{ID: "target-" + t.ID, Level: "err", Title: fmt.Sprintf("S3 target %q can't be reached", t.Name), Detail: short(msg), Link: "backups/targets"})
+			add(attentionItem{ID: "target-" + t.ID, Level: "err", Title: fmt.Sprintf("Backup target %q can't be reached", t.Name), Detail: short(msg), Link: "backups/targets"})
 		}
 	}
 

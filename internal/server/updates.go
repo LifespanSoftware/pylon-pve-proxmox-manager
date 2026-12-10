@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"sort"
 	"time"
 
 	"github.com/pylon-ve/pylon/internal/backup"
+	"github.com/pylon-ve/pylon/internal/errlog"
 	"github.com/pylon-ve/pylon/internal/updates"
 )
 
@@ -44,10 +47,12 @@ func (s *Server) updateStatus(ctx context.Context, refresh bool) map[string]any 
 	}
 	if st := updates.ReadState(s.DataDir); st != nil {
 		res["lastRun"] = st
+		s.noteUpdateState(st)
 	}
 	if f := updates.Failed(s.DataDir); f != "" {
 		res["failed"] = f
 	}
+	res["backups"] = updates.ListBackups(s.DataDir)
 	managed := s.Systemd != nil && s.Systemd.Managed(ctx)
 	res["managed"] = managed
 	if managed {
@@ -120,4 +125,39 @@ func (s *Server) setAutoUpdate(w http.ResponseWriter, r *http.Request, ss *sessi
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// noteUpdateState puts a failed or rolled-back update in the error log, once.
+func (s *Server) noteUpdateState(st *updates.State) {
+	if st.Result != "error" && st.Result != "rolled-back" {
+		return
+	}
+	s.mu.Lock()
+	seen := !st.Time.After(s.lastUpdateErr)
+	if !seen {
+		s.lastUpdateErr = st.Time
+	}
+	s.mu.Unlock()
+	if !seen && s.Errors != nil {
+		s.Errors.Record(errlog.Entry{Source: errlog.Job, Where: "Pylon update", Message: st.Message, Time: st.Time,
+			Detail: st.Result + ", " + st.Current + " → " + st.Latest})
+	}
+}
+
+// downloadUpdateBackup: GET /api/updates/backups/{name}, a copy of Pylon's
+// data taken before an update. It holds the secret key, so it's for admins.
+func (s *Server) downloadUpdateBackup(w http.ResponseWriter, r *http.Request, ss *session) {
+	name := r.PathValue("name")
+	p := updates.BackupPath(s.DataDir, name)
+	f, err := os.Open(p)
+	if p == "" || err != nil {
+		writeErr(w, http.StatusNotFound, errors.New("no such backup"))
+		return
+	}
+	defer f.Close()
+	s.audit(r, ss.User, "update.backup.download", name, "", nil)
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.Copy(w, f)
 }

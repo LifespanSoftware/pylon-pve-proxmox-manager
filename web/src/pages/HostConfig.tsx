@@ -26,7 +26,7 @@ export default function HostConfig({ go }: { go: (to: string) => void }) {
     }
   }, [st.data, targets.data])
   if (targets.data && targets.data.length === 0) {
-    return <Empty icon={<ServerCog size={22} />} title="Add an S3 target first" action={<button className="btn primary" onClick={() => go('backups/targets')}>Add a target</button>}>Host config copies are stored in an S3 bucket, next to your backups.</Empty>
+    return <Empty icon={<ServerCog size={22} />} title="Add a backup target first" action={<button className="btn primary" onClick={() => go('backups/targets')}>Add a target</button>}>Host config copies are stored in a backup target, next to your backups.</Empty>
   }
   if (!st.data || !f) return <Spinner />
   const s = st.data
@@ -73,7 +73,7 @@ export default function HostConfig({ go }: { go: (to: string) => void }) {
         <div className="stack" style={{ gap: 16 }}>
           <label className="check"><input type="checkbox" checked={f.enabled} disabled={!can} onChange={(e) => set({ enabled: e.target.checked })} /><b>Copy every node's configuration on a schedule</b></label>
           <div className="form-grid">
-            <Field label="S3 target">
+            <Field label="Target">
               <select className="select input" value={f.targetId} disabled={!can} onChange={(e) => set({ targetId: e.target.value })}>
                 {(targets.data || []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>

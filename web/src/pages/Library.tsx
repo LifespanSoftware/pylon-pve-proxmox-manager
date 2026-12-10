@@ -59,7 +59,7 @@ export default function Library({ go }: { go: (to: string) => void }) {
   }
 
   if (targets.data && targets.data.length === 0) {
-    return <Empty icon={<Disc3 size={22} />} title="Add an S3 target first" action={<button className="btn primary" onClick={() => go('backups/targets')}>Add a target</button>}>The library lives in an S3 bucket, next to your backups.</Empty>
+    return <Empty icon={<Disc3 size={22} />} title="Add a backup target first" action={<button className="btn primary" onClick={() => go('backups/targets')}>Add a target</button>}>The library lives in a backup target, next to your backups.</Empty>
   }
 
   return (
@@ -68,7 +68,7 @@ export default function Library({ go }: { go: (to: string) => void }) {
         <div><h1>ISO &amp; template library</h1><p>Install images and container templates kept in S3, checked by SHA-256, ready to send to any node.</p></div>
         <div className="row wrap">
           {(targets.data?.length || 0) > 1 && (
-            <select className="select input" style={{ width: 200 }} value={targetId} onChange={(e) => { setTargetId(e.target.value); setSelLib([]) }} aria-label="S3 target">
+            <select className="select input" style={{ width: 200 }} value={targetId} onChange={(e) => { setTargetId(e.target.value); setSelLib([]) }} aria-label="Target">
               {targets.data!.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           )}
@@ -140,7 +140,7 @@ export default function Library({ go }: { go: (to: string) => void }) {
       {dedupe && <DedupeModal node={node} onClose={() => setDedupe(false)} onDone={() => { setDedupe(false); local.reload(); where.reload() }} />}
       {deleting && (
         <Confirm title={`Delete ${deleting.name} from the library?`} danger confirm="Delete" onClose={() => setDeleting(null)}
-          body="It's removed from the S3 bucket. Copies already on nodes stay."
+          body="It's removed from the target. Copies already on nodes stay."
           onConfirm={async () => {
             try { await api(`/api/library?target=${encodeURIComponent(targetId)}&key=${encodeURIComponent(deleting.key)}`, { method: 'DELETE' }); toast('ok', `${deleting.name} deleted from the library`); lib.reload() } catch (e: any) { toast('err', e.message) }
           }} />

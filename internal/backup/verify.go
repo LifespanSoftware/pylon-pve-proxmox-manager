@@ -403,7 +403,7 @@ func (r *Runner) StartVerify(targetID string, keys []string, k VerifyKey, trigge
 	go func() {
 		defer cancel()
 		defer r.finish(run)
-		run.logf("Checking %d backup(s) in s3://%s/%s", len(keys), target.Bucket, strings.Trim(target.Prefix, "/"))
+		run.logf("Checking %d backup(s) in %s", len(keys), target.Where())
 		for _, gr := range run.Guests {
 			if ctx.Err() != nil {
 				run.update(func() { gr.Status, gr.Error = "skipped", "cancelled" })

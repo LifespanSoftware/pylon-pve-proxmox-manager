@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { KeyRound, Pencil, Plus, Save, ShieldAlert, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react'
+import { KeyRound, Pencil, Plus, Save, ShieldAlert, ShieldCheck, ShieldOff, Trash2, UserPlus, Users as UsersIcon } from 'lucide-react'
 import { api, PylonRole, UserAccount } from '../api'
 import { useMe } from '../App'
+import type { TfaSummary } from './TwoStep'
 import { Callout, Card, Confirm, Empty, Field, Modal, Spinner, usePoll, useToast } from '../ui'
 
 const ROLE_TONE: Record<string, string> = { admin: 'accent', operator: 'ok', viewer: '', custom: 'warn', none: 'warn' }
@@ -22,6 +23,8 @@ export default function Users() {
   const [edit, setEdit] = useState<UserAccount | null>(null)
   const [pw, setPw] = useState<UserAccount | null>(null)
   const [del, setDel] = useState<UserAccount | null>(null)
+  const [resetTfa, setResetTfa] = useState<UserAccount | null>(null)
+  const tfa = usePoll(() => api<Record<string, TfaSummary>>('/api/users/tfa').catch(() => ({} as Record<string, TfaSummary>)), 0)
   const users = res.data?.users || []
   const roles = res.data?.roles || []
   const otherAdmins = users.filter((u) => !u.isRoot && u.role === 'admin' && u.enabled)
@@ -46,7 +49,7 @@ export default function Users() {
         ) : (
           <div style={{ overflowX: 'auto' }}>
             <table className="table">
-              <thead><tr><th>User</th><th>Role</th><th>Status</th><th /></tr></thead>
+              <thead><tr><th>User</th><th>Role</th><th>Status</th><th>Two-step</th><th /></tr></thead>
               <tbody>
                 {users.map((u) => (
                   <tr key={u.userid}>
@@ -66,7 +69,13 @@ export default function Users() {
                         : u.isRoot ? <span className="row muted" style={{ gap: 4 }}><ShieldAlert size={13} />Local addresses only</span>
                         : <span className="muted">Active</span>}
                     </td>
+                    <td className="small">
+                      {!tfa.data ? null : tfa.data[u.userid]?.enabled
+                        ? <span className="row" style={{ gap: 4 }}><ShieldCheck size={13} color="var(--ok)" />{tfa.data[u.userid].totp > 0 ? 'App' : 'On'}{tfa.data[u.userid].recovery ? ' + codes' : ''}</span>
+                        : <span className="muted">Off</span>}
+                    </td>
                     <td className="actions">
+                      {tfa.data?.[u.userid]?.enabled && !u.isYou && <button className="btn sm ghost icon" title="Reset two-step sign-in" aria-label={`Reset two-step sign-in for ${u.userid}`} onClick={() => setResetTfa(u)}><ShieldOff size={14} /></button>}
                       {!u.isRoot && <button className="btn sm ghost icon" title="Edit" aria-label={`Edit ${u.userid}`} onClick={() => setEdit(u)}><Pencil size={14} /></button>}
                       {u.realm === 'pve' && <button className="btn sm ghost icon" title="Set password" aria-label={`Set password for ${u.userid}`} onClick={() => setPw(u)}><KeyRound size={14} /></button>}
                       {!u.isRoot && !u.isYou && <button className="btn sm ghost icon danger" title="Remove" aria-label={`Remove ${u.userid}`} onClick={() => setDel(u)}><Trash2 size={14} /></button>}
@@ -79,14 +88,16 @@ export default function Users() {
         )}
       </Card>
       <div className="small muted">
-        New accounts are in the <b>Proxmox VE (pve)</b> realm: choose that realm when signing in. Two-factor sign-in is set up in
-        Proxmox under <b>Datacenter → Permissions → Two Factor</b>. Roles are Proxmox permissions on <code>/</code>; other
+        New accounts are in the <b>Proxmox VE (pve)</b> realm: choose that realm when signing in. Each person sets up two-step
+        sign-in (an authenticator app and recovery codes) in Pylon under <b>Settings</b>; it's their Proxmox two-factor
+        authentication, so it works in Proxmox's own interface too. Roles are Proxmox permissions on <code>/</code>; other
         permissions you set in Proxmox are kept.
       </div>
 
       {adding && <UserModal roles={roles} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); res.reload() }} />}
       {edit && <UserModal user={edit} roles={roles} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); res.reload() }} />}
       {pw && <PasswordModal user={pw} self={pw.isYou} onClose={() => setPw(null)} />}
+      {resetTfa && <ResetTfaModal user={resetTfa} onClose={() => setResetTfa(null)} onDone={() => { setResetTfa(null); tfa.reload() }} />}
       {del && (
         <Confirm title={`Remove ${del.userid}?`} danger confirm="Remove user" onClose={() => setDel(null)}
           body={<>The account is deleted from Proxmox, with its permissions and API tokens, and signed out of Pylon. Its entries in the audit log stay.</>}
@@ -210,6 +221,32 @@ function PasswordModal({ user, self, onClose }: { user: UserAccount; self: boole
           <Field label="New password again" hint={pw2 && pw !== pw2 ? <span style={{ color: 'var(--err)' }}>Doesn't match</span> : undefined}><input className="input" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" /></Field>
           <Field label={self ? 'Current password' : 'Your password'} hint="Proxmox asks for it to confirm the change" full><input className="input" type="password" value={mine} onChange={(e) => setMine(e.target.value)} autoComplete="current-password" /></Field>
         </div>
+      </div>
+    </Modal>
+  )
+}
+
+function ResetTfaModal({ user, onClose, onDone }: { user: UserAccount; onClose: () => void; onDone: () => void }) {
+  const toast = useToast()
+  const [mine, setMine] = useState('')
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const go = async () => {
+    setBusy(true); setErr('')
+    try {
+      const r = await api<{ removed: number }>(`/api/users/${encodeURIComponent(user.userid)}/tfa/reset`, { body: { confirmPassword: mine } })
+      toast('ok', `Two-step sign-in reset for ${user.userid} (${r.removed} removed)`)
+      onDone()
+    } catch (e: any) { setErr(e.message) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title={`Reset two-step sign-in for ${user.userid}?`} onClose={onClose} footer={
+      <><button className="btn" onClick={onClose}>Cancel</button><button className="btn danger solid" onClick={go} disabled={busy || !mine}>{busy ? <Spinner /> : <ShieldOff size={15} />}Reset</button></>
+    }>
+      <div className="stack" style={{ gap: 12 }}>
+        <div className="small">Removes their authenticator apps, recovery codes and any security keys, so they can sign in with just their password and set it up again under <b>Settings</b>. Use this when they've lost their phone and their codes. It's in the audit log.</div>
+        {err && <Callout tone="err">{err}</Callout>}
+        <Field label="Your own password"><input className="input" type="password" value={mine} onChange={(e) => setMine(e.target.value)} autoComplete="current-password" autoFocus /></Field>
       </div>
     </Modal>
   )

@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -14,9 +15,12 @@ import (
 // API token (scheduled runs have no logged-in user).
 type Scheduler struct {
 	Runner *Runner
-	mu     sync.Mutex
-	c      *cron.Cron
-	ids    map[string]cron.EntryID
+	// OnError is told when a scheduled job couldn't start (the error log
+	// records it). May be nil.
+	OnError func(where string, err error)
+	mu      sync.Mutex
+	c       *cron.Cron
+	ids     map[string]cron.EntryID
 }
 
 var Parser = cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor)
@@ -50,10 +54,12 @@ func (s *Scheduler) Reload() {
 			}
 			if c.PVE.APIToken == "" {
 				log.Printf("job %q skipped: no API token configured for scheduled backups", job.Name)
+				s.failed("backup: "+job.Name, errors.New("skipped: scheduled backups need an API token (Settings)"))
 				return
 			}
 			if _, err := s.Runner.StartJob(job, pve.Auth{APIToken: c.PVE.APIToken}, "schedule", ""); err != nil {
 				log.Printf("job %q: %v", job.Name, err)
+				s.failed("backup: "+job.Name, err)
 			}
 		})
 		if err != nil {
@@ -70,10 +76,12 @@ func (s *Scheduler) Reload() {
 			}
 			if c.PVE.APIToken == "" {
 				log.Printf("host config backup skipped: no API token configured for scheduled backups")
+				s.failed("host: Host config backup", errors.New("skipped: scheduled copies need an API token (Settings)"))
 				return
 			}
 			if _, err := s.Runner.StartHostBackup(nil, pve.Auth{APIToken: c.PVE.APIToken}, "schedule", ""); err != nil {
 				log.Printf("host config backup: %v", err)
+				s.failed("host: Host config backup", err)
 			}
 		})
 		if err != nil {
@@ -81,6 +89,12 @@ func (s *Scheduler) Reload() {
 		} else {
 			s.ids[HostBackupID] = id
 		}
+	}
+}
+
+func (s *Scheduler) failed(where string, err error) {
+	if s.OnError != nil {
+		s.OnError(where, err)
 	}
 }
 

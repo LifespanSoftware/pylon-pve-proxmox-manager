@@ -34,6 +34,7 @@ var allPrivs = []string{"Sys.Audit", "Sys.Modify", "VM.Audit", "VM.Backup", "VM.
 	"Datastore.Audit", "Datastore.AllocateSpace", "SDN.Use", "User.Modify", "Permissions.Modify"}
 
 type access struct {
+	tfa   map[string][]*demoTFA
 	users map[string]*demoUser
 	roles map[string][]string
 	acl   []demoACL
@@ -130,6 +131,8 @@ func (a *access) route(w http.ResponseWriter, r *http.Request, path string, call
 		return true
 	}
 	switch {
+	case path == "/access/tfa" || strings.HasPrefix(path, "/access/tfa/"):
+		a.routeTFA(w, r, path, caller)
 	case path == "/access/permissions":
 		perms := map[string]int{}
 		for _, p := range a.privs(caller) {

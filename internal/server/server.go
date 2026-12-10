@@ -22,6 +22,7 @@ import (
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/cleanup"
 	"github.com/pylon-ve/pylon/internal/config"
+	"github.com/pylon-ve/pylon/internal/errlog"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/updates"
 )
@@ -57,6 +58,13 @@ type Server struct {
 	transfers transferStore
 	limits    *loginLimiter
 	connector *connectorStore
+	// Errors is the error log (System → Errors).
+	Errors      *errlog.Log
+	clientLimit *clientLimiter
+	chores      housekeeping
+	// lastUpdateErr is the time of the updater's last failure already in
+	// the error log, so it's recorded once.
+	lastUpdateErr time.Time
 	// targetHealth caches S3 reachability for the Overview.
 	targetHealth targetChecks
 
@@ -76,6 +84,14 @@ func New(cfg *config.Store, client *pve.Client, run *backup.Runner, sched *backu
 	s.Audit = openAudit(s.DataDir)
 	s.limits = openLimiter(s.DataDir)
 	s.connector = openConnector(s.DataDir)
+	s.Errors = errlog.Open(s.DataDir)
+	s.clientLimit = newClientLimiter()
+	if run != nil {
+		run.OnFinished = s.recordRun
+	}
+	if sched != nil {
+		sched.OnError = s.recordJob
+	}
 	s.loadSessions()
 	target, _ := url.Parse(client.Base)
 	s.proxy = &httputil.ReverseProxy{
@@ -120,6 +136,11 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/logout", s.logout)
 	m.HandleFunc("GET /api/login-info", s.loginInfo)
 	m.HandleFunc("GET /api/me", s.authed(s.me))
+	m.HandleFunc("GET /api/me/tfa", s.authed(s.getMyTFA))
+	m.HandleFunc("POST /api/me/tfa/totp/new", s.authed(s.newTOTP))
+	m.HandleFunc("POST /api/me/tfa/totp", s.authed(s.addTOTP))
+	m.HandleFunc("POST /api/me/tfa/recovery", s.authed(s.newRecovery))
+	m.HandleFunc("POST /api/me/tfa/remove", s.authed(s.removeMyTFA))
 	m.Handle("/api/pve/", s.authed(s.pveProxy))
 
 	m.HandleFunc("GET /api/overview", s.authed(s.overview))
@@ -128,11 +149,19 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /api/settings", s.authed(s.getSettings))
 	m.HandleFunc("PUT /api/settings", s.need("configure", s.putSettings))
 	m.HandleFunc("GET /api/audit", s.need("audit", s.listAudit))
+	m.HandleFunc("GET /api/scheduled", s.authed(s.listScheduled))
+	m.HandleFunc("POST /api/scheduled/{id}/run", s.authed(s.runScheduled))
+	m.HandleFunc("GET /api/errors", s.need("audit", s.listErrors))
+	m.HandleFunc("GET /api/errors/{id}", s.need("audit", s.getError))
+	m.HandleFunc("POST /api/errors/resolve", s.need("configure", s.resolveErrors))
+	m.HandleFunc("POST /api/errors/delete", s.need("configure", s.deleteErrors))
+	m.HandleFunc("POST /api/errors/client", s.authed(s.clientError))
 
 	m.HandleFunc("GET /api/nodes", s.authed(s.listNodes))
 	m.HandleFunc("GET /api/updates", s.authed(s.getUpdates))
 	m.HandleFunc("POST /api/updates/run", s.need("configure", s.runUpdate))
 	m.HandleFunc("PUT /api/updates/auto", s.need("configure", s.setAutoUpdate))
+	m.HandleFunc("GET /api/updates/backups/{name}", s.need("configure", s.downloadUpdateBackup))
 	m.HandleFunc("GET /api/library", s.authed(s.listLibrary))
 	m.HandleFunc("GET /api/library/local", s.authed(s.localFiles))
 	m.HandleFunc("GET /api/library/where", s.authed(s.libraryWhere))
@@ -162,6 +191,8 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /api/users/{id}", s.need("users", s.updateUser))
 	m.HandleFunc("DELETE /api/users/{id}", s.need("users", s.deleteUser))
 	m.HandleFunc("POST /api/users/{id}/password", s.need("users", s.setPassword))
+	m.HandleFunc("GET /api/users/tfa", s.need("users", s.usersTFA))
+	m.HandleFunc("POST /api/users/{id}/tfa/reset", s.need("users", s.resetTFA))
 
 	m.HandleFunc("GET /api/targets", s.authed(s.listTargets))
 	m.HandleFunc("POST /api/targets", s.need("configure", s.saveTarget))
@@ -195,7 +226,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /api/keys/generate", s.need("configure", s.genKey))
 
 	m.Handle("/", s.static())
-	return securityHeaders(m)
+	return securityHeaders(s.recordErrors(m))
 }
 
 func securityHeaders(h http.Handler) http.Handler {
@@ -363,6 +394,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	a, err := s.PVE.Login(r.Context(), user, in.Password, in.OTP)
 	if errors.Is(err, pve.ErrNeedTFA) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "two-factor code required", "needOTP": true})
+		return
+	}
+	if errors.Is(err, pve.ErrBadTFA) {
+		log.Printf("two-step code failed for %s from %s", user, addr)
+		s.limits.failed(user, addr)
+		s.audit(r, user, "login", "", "", errors.New("wrong two-step code"))
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "that code didn't work: try the newest code from your app, or a recovery code", "needOTP": true})
 		return
 	}
 	if err != nil {

@@ -9,8 +9,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/minio/minio-go/v7"
 )
 
 // Besides guest backups, a target holds two other kinds of files, each with
@@ -118,16 +116,17 @@ func (s *Store) ListLibrary(ctx context.Context, kind string) ([]File, error) {
 	if kind != "" {
 		prefix += kind + "/"
 	}
+	objs, err := s.be.list(ctx, s.key(prefix))
+	if err != nil {
+		return nil, err
+	}
 	var out []File
-	for obj := range s.cli.ListObjects(ctx, s.t.Bucket, minio.ListObjectsOptions{Prefix: s.key(prefix), Recursive: true}) {
-		if obj.Err != nil {
-			return nil, obj.Err
-		}
+	for _, obj := range objs {
 		k, name, ok := ParseLibraryKey(s.rel(obj.Key))
 		if !ok {
 			continue
 		}
-		out = append(out, File{Key: s.rel(obj.Key), Kind: k, Name: name, Time: obj.LastModified.UTC(), Size: obj.Size})
+		out = append(out, File{Key: s.rel(obj.Key), Kind: k, Name: name, Time: obj.ModTime, Size: obj.Size})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
@@ -144,11 +143,12 @@ func (s *Store) ListHosts(ctx context.Context, node string) ([]File, error) {
 	if node != "" {
 		prefix += node + "/"
 	}
+	objs, err := s.be.list(ctx, s.key(prefix))
+	if err != nil {
+		return nil, err
+	}
 	var out []File
-	for obj := range s.cli.ListObjects(ctx, s.t.Bucket, minio.ListObjectsOptions{Prefix: s.key(prefix), Recursive: true}) {
-		if obj.Err != nil {
-			return nil, obj.Err
-		}
+	for _, obj := range objs {
 		f, ok := ParseHostKey(s.rel(obj.Key))
 		if !ok {
 			continue
@@ -162,13 +162,12 @@ func (s *Store) ListHosts(ctx context.Context, node string) ([]File, error) {
 
 func (s *Store) PutFileManifest(ctx context.Context, m FileManifest) error {
 	b, _ := json.MarshalIndent(m, "", "  ")
-	_, err := s.cli.PutObject(ctx, s.t.Bucket, s.key(m.Key+".manifest.json"), strings.NewReader(string(b)), int64(len(b)),
-		minio.PutObjectOptions{ContentType: "application/json"})
+	_, err := s.be.put(ctx, s.key(m.Key+".manifest.json"), strings.NewReader(string(b)), int64(len(b)), "application/json")
 	return err
 }
 
 func (s *Store) GetFileManifest(ctx context.Context, rel string) (*FileManifest, error) {
-	obj, err := s.cli.GetObject(ctx, s.t.Bucket, s.key(rel+".manifest.json"), minio.GetObjectOptions{})
+	obj, _, err := s.be.get(ctx, s.key(rel+".manifest.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -187,21 +186,14 @@ func (s *Store) DeleteFile(ctx context.Context, rel string) error {
 	if !isLib && !isHost {
 		return fmt.Errorf("not a library file or host config copy: %s", rel)
 	}
-	if err := s.cli.RemoveObject(ctx, s.t.Bucket, s.key(rel), minio.RemoveObjectOptions{}); err != nil {
+	if err := s.be.remove(ctx, s.key(rel)); err != nil {
 		return err
 	}
-	_ = s.cli.RemoveObject(ctx, s.t.Bucket, s.key(rel+".manifest.json"), minio.RemoveObjectOptions{})
+	_ = s.be.remove(ctx, s.key(rel+".manifest.json"))
 	return nil
 }
 
-// Exists reports whether an object is in the bucket.
+// Exists reports whether a file is in the target.
 func (s *Store) Exists(ctx context.Context, rel string) (bool, error) {
-	_, err := s.cli.StatObject(ctx, s.t.Bucket, s.key(rel), minio.StatObjectOptions{})
-	if err == nil {
-		return true, nil
-	}
-	if minio.ToErrorResponse(err).Code == "NoSuchKey" || minio.ToErrorResponse(err).StatusCode == 404 {
-		return false, nil
-	}
-	return false, err
+	return s.be.exists(ctx, s.key(rel))
 }

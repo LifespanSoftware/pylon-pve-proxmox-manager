@@ -12,6 +12,7 @@ import (
 
 	"github.com/pylon-ve/pylon/internal/backup"
 	"github.com/pylon-ve/pylon/internal/config"
+	"github.com/pylon-ve/pylon/internal/errlog"
 	"github.com/pylon-ve/pylon/internal/pve"
 	"github.com/pylon-ve/pylon/internal/s3store"
 	"github.com/pylon-ve/pylon/internal/updates"
@@ -216,26 +217,26 @@ func (s *Server) allTools() []*mcpTool {
 			Description: "Pylon's version, node, health checks, update state, counts, the connector's settings, and everything that needs attention (failed or overdue backups, failed checks, offline nodes or agents, full storage…). Start here.",
 			InputSchema: schema(nil), run: toolAppStatus},
 		{Name: "recent_errors", Title: "Recent errors", Annotations: readOnly,
-			Description: "Recent failures, newest first: failed or partial runs (backups, restores, checks, library and host config copies) and failed actions from the audit log. Each has an id for error_details.",
-			InputSchema: schema(map[string]any{"limit": prop("integer", "How many (default 20, at most 100)")}), run: toolRecentErrors},
+			Description: "Recent failures, newest first: Pylon's error log (server, browser and background errors grouped by fingerprint, with a count, first and last seen; open ones unless include_resolved; a failed run's samples name its run:… id), and failed actions from the audit log. Each has an id for error_details.",
+			InputSchema: schema(map[string]any{"limit": prop("integer", "How many (default 20, at most 100)"), "include_resolved": prop("boolean", "Also resolved error log groups")}), run: toolRecentErrors},
 		{Name: "error_details", Title: "Error details", Annotations: readOnly,
-			Description: "One item from recent_errors in full: a run with each guest's result and the end of its log, or an audit entry.",
-			InputSchema: schema(map[string]any{"id": prop("string", "An id from recent_errors, e.g. run:1a2b3c4d")}, "id"), run: toolErrorDetails},
+			Description: "One item from recent_errors in full: an error log group with its stack and latest occurrences, a run with each guest's result and the end of its log, or an audit entry.",
+			InputSchema: schema(map[string]any{"id": prop("string", "An id from recent_errors, e.g. error:9f2c… or run:1a2b3c4d")}, "id"), run: toolErrorDetails},
 		{Name: "activity_log", Title: "Activity log", Annotations: readOnly,
 			Description: "The audit log, newest first: sign-ins, changes to jobs, targets and settings, backups and restores started by hand, deletions, and the connector's own requests.",
 			InputSchema: schema(map[string]any{"limit": prop("integer", "How many (default 50, at most 500)"), "action": prop("string", "Only this action or prefix, e.g. job or backup.delete"),
 				"user": prop("string", "Only this user"), "failed_only": prop("boolean", "Only failed actions")}), run: toolActivity},
 		{Name: "backups", Title: "Backups in S3", Annotations: readOnly,
-			Description: "Backups in an S3 target, newest first, with each one's latest check. Without target_id, the first target.",
+			Description: "Backups in a target (S3 bucket, folder or SMB share), newest first, with each one's latest check. Without target_id, the first target.",
 			InputSchema: schema(map[string]any{"target_id": prop("string", "From list_targets"), "vmid": prop("integer", "Only this guest"), "limit": prop("integer", "How many (default 50, at most 500)")}), run: toolBackups},
 		{Name: "scheduled_jobs", Title: "Scheduled work", Annotations: readOnly,
-			Description: "Backup jobs with their schedule, guests, target, retention, next run and last result; plus the host config backup and automatic cleanup schedules.",
+			Description: "Every background job (backup jobs, host config backup, host cleanup, Pylon updates, target checks, housekeeping) with its schedule, last run and result and next run; plus backup jobs' guests, target and retention.",
 			InputSchema: schema(nil), run: toolScheduled},
 		{Name: "list_runs", Title: "Run history", Annotations: readOnly,
 			Description: "Run history, newest first: backups, restores, checks, library transfers and host config copies.",
 			InputSchema: schema(map[string]any{"kind": prop("string", "backup, restore, verify, library or host"), "status": prop("string", "running, ok, warning or error"), "limit": prop("integer", "How many (default 20, at most 300)")}), run: toolRuns},
-		{Name: "list_targets", Title: "S3 targets", Annotations: readOnly,
-			Description: "S3 targets (without secrets), and whether each answered recently.",
+		{Name: "list_targets", Title: "Backup targets", Annotations: readOnly,
+			Description: "Backup targets: S3 buckets, folders and SMB shares (without secrets), and whether each answered recently.",
 			InputSchema: schema(nil), run: toolTargets},
 		{Name: "list_requests", Title: "Change requests", Annotations: readOnly,
 			Description: "Changes asked for through the connector and what happened to each (pending, approved, rejected, done, failed).",
@@ -260,6 +261,10 @@ func (s *Server) allTools() []*mcpTool {
 			Description: "Ask for a copy of every node's configuration to be taken now. Waits for an admin's approval.",
 			InputSchema: schema(map[string]any{"reason": prop("string", "Why, shown to the admin")}, "reason"),
 			run:         requestTool("host_config_backup")},
+		{Name: "request_resolve_error", Title: "Ask to mark an error resolved", changes: true,
+			Description: "Ask for a group in the error log to be marked resolved (after its cause is fixed). It reopens by itself if the error happens again. Waits for an admin's approval.",
+			InputSchema: schema(map[string]any{"error_id": prop("string", "An error:… id from recent_errors"), "reason": prop("string", "Why it's fixed, shown to the admin")}, "error_id", "reason"),
+			run:         requestTool("resolve_error")},
 		{Name: "suggest_improvement", Title: "Suggest an improvement", changes: true,
 			Description: "Leave an idea or a piece of feedback for Pylon's owner. It changes nothing; the owner sees it in Pylon.",
 			InputSchema: schema(map[string]any{"title": prop("string", "Short"), "detail": prop("string", "What and why")}, "title", "detail"),
@@ -331,20 +336,27 @@ type errorItem struct {
 	What   string    `json:"what"`
 	Error  string    `json:"error"`
 	Status string    `json:"status,omitempty"`
+	// Error log groups: how often, and since when.
+	Count     int        `json:"count,omitempty"`
+	FirstSeen *time.Time `json:"first_seen,omitempty"`
 }
 
 func toolRecentErrors(c mcpCall, a map[string]any) (any, error) {
 	limit := argInt(a, "limit", 20, 100)
 	var out []errorItem
-	for _, run := range c.s.Run.Runs() {
-		if run.Status != "error" && run.Status != "warning" {
-			continue
+	status := "open"
+	if b, _ := a["include_resolved"].(bool); b {
+		status = "all"
+	}
+	for _, g := range c.s.Errors.List(errlog.Filter{Status: status}, 200) {
+		st := "open"
+		if g.Resolved {
+			st = "resolved"
+		} else if g.Reopened > 0 {
+			st = "reopened"
 		}
-		msg := strings.TrimPrefix(firstGuestError(run), ": ")
-		if msg == "" {
-			msg = "the run failed (see error_details for its log)"
-		}
-		out = append(out, errorItem{ID: "run:" + run.ID, Time: run.Started, What: run.Kind + ": " + run.JobName, Error: msg, Status: run.Status})
+		out = append(out, errorItem{ID: "error:" + g.ID, Time: g.LastSeen, What: g.Source + ": " + g.Where, Error: g.Message, Status: st,
+			Count: g.Count, FirstSeen: &g.FirstSeen})
 	}
 	for _, e := range c.s.Audit.list(func(e AuditEntry) bool { return !e.OK && e.Action != "login" }, 200) {
 		out = append(out, errorItem{ID: "audit:" + e.Time.Format(time.RFC3339Nano), Time: e.Time, What: strings.TrimSpace(e.Action + " " + e.Object + " by " + e.User), Error: e.Error})
@@ -362,6 +374,12 @@ func toolRecentErrors(c mcpCall, a map[string]any) (any, error) {
 func toolErrorDetails(c mcpCall, a map[string]any) (any, error) {
 	id := argStr(a, "id")
 	switch {
+	case strings.HasPrefix(id, "error:"):
+		g, ok := c.s.Errors.Get(strings.TrimPrefix(id, "error:"))
+		if !ok {
+			return nil, errors.New("no such error (it may have been deleted)")
+		}
+		return g, nil
 	case strings.HasPrefix(id, "run:"):
 		run, ok := c.s.Run.Get(strings.TrimPrefix(id, "run:"))
 		if !ok {
@@ -382,7 +400,7 @@ func toolErrorDetails(c mcpCall, a map[string]any) (any, error) {
 		}
 		return list[0], nil
 	}
-	return nil, errors.New("give an id from recent_errors, like run:1a2b3c4d or audit:2026-11-30T…")
+	return nil, errors.New("give an id from recent_errors, like error:9f2c…, run:1a2b3c4d or audit:2026-11-30T…")
 }
 
 func toolActivity(c mcpCall, a map[string]any) (any, error) {
@@ -474,7 +492,7 @@ func toolScheduled(c mcpCall, _ map[string]any) (any, error) {
 	if c.s.Sched != nil && hb.Enabled {
 		host["next"] = c.s.Sched.Next(backup.HostBackupID)
 	}
-	return map[string]any{"jobs": jobs, "host_config_backup": host,
+	return map[string]any{"all": c.s.scheduledJobs(c.r.Context()), "jobs": jobs, "host_config_backup": host,
 		"automatic_cleanup": map[string]any{"enabled": cfg.Cleanup.Auto, "rules": cfg.Cleanup}}, nil
 }
 
@@ -500,7 +518,7 @@ func toolTargets(c mcpCall, _ map[string]any) (any, error) {
 		if msg := c.s.targetReachable(c.r.Context(), t.ID); msg != "" {
 			reach = msg
 		}
-		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "endpoint": t.Endpoint, "bucket": t.Bucket, "prefix": t.Prefix,
+		out = append(out, map[string]any{"id": t.ID, "name": t.Name, "kind": t.KindOf(), "where": t.Where(), "endpoint": t.Endpoint, "bucket": t.Bucket, "prefix": t.Prefix,
 			"region": t.Region, "storage_class": t.StorageClass, "reachable": reach})
 	}
 	if out == nil {

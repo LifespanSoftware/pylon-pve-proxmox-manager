@@ -336,7 +336,7 @@ func (s *Server) putHostBackup(w http.ResponseWriter, r *http.Request, ss *sessi
 	var err error
 	switch {
 	case hb.Enabled && hb.TargetID == "":
-		err = errors.New("choose an S3 target")
+		err = errors.New("choose a backup target")
 	case hb.TargetID != "":
 		if _, ok := s.Cfg.Get().Target(hb.TargetID); !ok {
 			err = errors.New("target not found")

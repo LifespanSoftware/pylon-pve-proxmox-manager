@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -245,14 +246,14 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, ss *session)
 		return
 	}
 	id := r.PathValue("id")
-	if in.Name == "" || in.Endpoint == "" || in.Bucket == "" || in.AccessKey == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("name, endpoint, bucket and access key are required"))
+	if err := checkTarget(&in); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	var saved, old config.Target
 	err := s.Cfg.Update(func(c *config.Config) error {
 		if id == "" {
-			if in.SecretKey == "" {
+			if in.SecretKey == "" && in.Kind == config.TargetS3 {
 				return errors.New("secret key is required")
 			}
 			in.ID = config.NewID(6)
@@ -275,7 +276,7 @@ func (s *Server) saveTarget(w http.ResponseWriter, r *http.Request, ss *session)
 		return errors.New("target not found")
 	})
 	if id == "" {
-		s.audit(r, ss.User, "target.create", quoted("target", in.Name), in.Endpoint+"/"+in.Bucket, err)
+		s.audit(r, ss.User, "target.create", quoted("target", in.Name), in.Where(), err)
 	} else {
 		s.audit(r, ss.User, "target.update", quoted("target", in.Name), targetChanges(old, in), err)
 	}
@@ -324,7 +325,7 @@ func (s *Server) testTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 	}
 	if in.ID != "" {
 		if t, ok := s.Cfg.Get().Target(in.ID); ok {
-			if in.Endpoint == "" { // test the saved target as-is
+			if in.Name == "" { // test the saved target as-is
 				in = t
 			}
 			if in.SecretKey == "" {
@@ -332,10 +333,14 @@ func (s *Server) testTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 			}
 		}
 	}
-	st, err := s3store.New(in)
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	err := checkTarget(&in)
+	var st *s3store.Store
 	if err == nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-		defer cancel()
+		st, err = s3store.NewContext(ctx, in)
+	}
+	if err == nil {
 		err = st.Test(ctx)
 	}
 	if err != nil {
@@ -344,6 +349,44 @@ func (s *Server) testTarget(w http.ResponseWriter, r *http.Request, _ *session) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+// checkTarget checks a target from the form has what its kind needs, and
+// tidies it (the kind set, an SMB share written //server/share).
+func checkTarget(t *config.Target) error {
+	t.Kind = t.KindOf()
+	if strings.TrimSpace(t.Name) == "" {
+		return errors.New("give the target a name")
+	}
+	switch t.Kind {
+	case config.TargetS3:
+		if t.Endpoint == "" || t.Bucket == "" || t.AccessKey == "" {
+			return errors.New("name, endpoint, bucket and access key are required")
+		}
+	case config.TargetFolder:
+		t.Path = filepath.Clean(strings.TrimSpace(t.Path))
+		if !filepath.IsAbs(t.Path) || t.Path == "/" {
+			return errors.New("the folder must be a full path on the node, such as /mnt/backups")
+		}
+		for _, bad := range []string{"/etc", "/proc", "/sys", "/dev", "/run", "/boot", "/usr", "/bin", "/sbin", "/lib", "/var/lib/pylon"} {
+			if t.Path == bad || strings.HasPrefix(t.Path, bad+"/") {
+				return fmt.Errorf("choose a folder outside %s", bad)
+			}
+		}
+	case config.TargetSMB:
+		t.Share = s3store.NormalizeShare(t.Share)
+		if !s3store.ValidShare(t.Share) {
+			return errors.New("the share should look like //server/share")
+		}
+		if v := strings.TrimSpace(t.SMBVersion); v != "" && !smbVersionRE.MatchString(v) {
+			return errors.New("the SMB version should look like 3.0, 2.1 or 3.1.1")
+		}
+	default:
+		return fmt.Errorf("unknown target kind %q", t.Kind)
+	}
+	return nil
+}
+
+var smbVersionRE = regexp.MustCompile(`^[1-3](\.[0-9]{1,2}){1,2}$`)
 
 func (s *Server) store(id string) (*s3store.Store, error) {
 	t, ok := s.Cfg.Get().Target(id)
@@ -494,7 +537,7 @@ func (s *Server) saveJob(w http.ResponseWriter, r *http.Request, ss *session) {
 	var saved, prev config.Job
 	err = s.Cfg.Update(func(c *config.Config) error {
 		if _, ok := c.Target(j.TargetID); !ok {
-			return errors.New("choose an S3 target")
+			return errors.New("choose a backup target")
 		}
 		if id == "" {
 			j.ID = config.NewID(6)

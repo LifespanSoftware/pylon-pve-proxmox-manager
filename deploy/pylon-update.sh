@@ -2,7 +2,9 @@
 # pylon-update: install the latest Pylon release on this Proxmox VE node.
 #
 # Downloads the release tarball from GitHub, checks it against SHA256SUMS,
-# swaps the binary, restarts Pylon and rolls back if it doesn't come up healthy.
+# backs up Pylon's data (settings, jobs, history, keys) to update-backups/ in
+# the data dir, keeping the newest few, swaps the binary, restarts Pylon and
+# rolls back (binary and data) if it doesn't come up healthy.
 # Waits (exits 0, tries again next time) while a backup or restore is running.
 # On a node paired as an agent (agent.json in the data dir) it reads the
 # agent's status file instead of calling the web UI, which agents don't have.
@@ -26,6 +28,7 @@ HEALTH_URL=${PYLON_HEALTH_URL:-https://127.0.0.1:8443/}
 SBIN=${PYLON_SBIN:-/usr/local/sbin}
 UNITS=${PYLON_UNIT_DIR:-/etc/systemd/system}
 HEALTH_TRIES=${PYLON_HEALTH_TRIES:-30} # seconds to wait for Pylon to come back
+KEEP_BACKUPS=${PYLON_UPDATE_BACKUPS:-5}  # backups taken before updates to keep
 
 check=0 force=0 want=""
 while [ $# -gt 0 ]; do
@@ -134,6 +137,26 @@ tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
 new=$tmp/$name/pylon-linux-$arch
 [ "$("$new" version 2>/dev/null)" = "pylon $want" ] || die "downloaded binary doesn't report $want"
 
+# Back up Pylon's data first: the files at the top of the data dir (config,
+# its key, jobs' history, audit and error logs, connector, sessions), not the
+# folders (staging, demo data, these backups). No backup, no update.
+BACKUPS=$DATA/update-backups
+backup=""
+take_backup() {
+  mkdir -p "$BACKUPS" && chmod 700 "$BACKUPS" || return 1
+  stamp=$(date -u +%Y%m%d-%H%M%S)
+  backup=$BACKUPS/pylon-data-$stamp-${current:-none}-to-$want.tar.gz
+  files=$(cd "$DATA" && find . -maxdepth 1 -type f ! -name '*.tmp' ! -name 'update-state.json' -printf '%P\n' | sort)
+  [ -n "$files" ] || { backup=""; return 0; }
+  # shellcheck disable=SC2086 # one name per line, none with spaces
+  (umask 077 && cd "$DATA" && tar -czf "$backup.part" $files) && mv -f "$backup.part" "$backup" || { rm -f "$backup.part"; return 1; }
+  # Keep the newest KEEP_BACKUPS.
+  ls -1t "$BACKUPS"/pylon-data-*.tar.gz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | while read -r old; do rm -f "$old"; done
+  return 0
+}
+take_backup || die "couldn't back up $DATA before updating (is the disk full?); not updating"
+[ -n "$backup" ] && log "backed up data to $backup"
+
 # Swap atomically, keeping the old binary for rollback.
 [ -x "$BIN" ] && cp -p "$BIN" "$BIN.prev"
 install -m 0755 "$new" "$BIN.new" && mv -f "$BIN.new" "$BIN"
@@ -180,7 +203,12 @@ fi
 if [ -x "$BIN.prev" ]; then
   where=$HEALTH_URL; is_agent && where="its status file"
   log "$want did not come up (checked $where); rolling back to ${current:-previous}"
+  systemctl stop pylon 2>/dev/null || true
   mv -f "$BIN.prev" "$BIN"
+  # Put the data back as it was, in case the new version changed it.
+  if [ -n "$backup" ] && [ -f "$backup" ]; then
+    tar -xzf "$backup" -C "$DATA" && log "restored data from $backup"
+  fi
   systemctl restart pylon
   mkdir -p "$DATA" && echo "$want" > "$DATA/update-failed"
   state rolled-back "$want didn't start (checked $where), so ${current:-the previous version} was put back; $want is skipped until a newer release"
