@@ -9,6 +9,20 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- **Turn off "backup successful" emails** per job (Backups → Jobs → edit →
+  Email from Proxmox). Untick **Email when a backup succeeds** and Proxmox
+  stops sending a "vzdump backup status: backup successful" email for every
+  guest. Pylon still alerts you when a backup fails. On by default, so
+  nothing changes until you untick it.
+
+### Try it
+
+- Edit a backup job, untick **Email when a backup succeeds**, save and click
+  **Run now**: the run finishes and no "backup successful" email arrives.
+  Tick it again and run: the email comes back.
+
 ## [0.8.0] - 2026-12-10
 
 ### Before you upgrade

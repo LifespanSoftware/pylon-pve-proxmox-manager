@@ -230,6 +230,9 @@ function JobModal({ job, targets, onClose, onSaved }: { job: Job; targets: Targe
         <Field full label="Check backups" hint={<>Downloads each new archive again and checks its checksum, that it {enc === 'key' ? 'is intact (contents need the private key, which Pylon never has)' : 'decrypts, decompresses'} and that the archive inside reads through, before old backups are pruned. Costs one download per backup.</>}>
           <label className="check"><input type="checkbox" checked={!!j.verifyAfter} onChange={(e) => set({ verifyAfter: e.target.checked })} />Check each backup after it's uploaded</label>
         </Field>
+        <Field full label="Email from Proxmox" hint="Proxmox emails a “vzdump backup status: backup successful” message for every guest it backs up. Untick to stop those; Pylon still alerts you when a backup fails (Settings → Email & alerts).">
+          <label className="check"><input type="checkbox" checked={!j.noSuccessEmail} onChange={(e) => set({ noSuccessEmail: !e.target.checked })} />Email when a backup succeeds</label>
+        </Field>
 
         <Field full label="Retention" hint="Same rules as Proxmox Backup Server. Older backups are deleted from the bucket after each run. All zeros keeps everything.">
           <div className="grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 8 }}>

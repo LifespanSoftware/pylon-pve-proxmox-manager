@@ -105,3 +105,16 @@ func TestDeleteRuns(t *testing.T) {
 		t.Fatalf("runs.json not updated: %s %v", b, err)
 	}
 }
+
+func TestMailArgs(t *testing.T) {
+	if a := mailArgs(config.Job{}); a != nil {
+		t.Fatalf("default should leave Proxmox's mail alone, got %v", a)
+	}
+	if a := strings.Join(mailArgs(config.Job{NoSuccessEmail: true}), " "); a != "--notification-mode legacy-sendmail --mailnotification failure" {
+		t.Fatalf("got %q", a)
+	}
+	// It must survive the trip to an agent.
+	if !(BackupSpec{NoSuccessEmail: true}).job().NoSuccessEmail {
+		t.Fatal("BackupSpec.job dropped NoSuccessEmail")
+	}
+}

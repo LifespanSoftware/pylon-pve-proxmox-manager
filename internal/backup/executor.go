@@ -59,6 +59,8 @@ type BackupSpec struct {
 	Compress      string                `json:"compress,omitempty"`
 	Options       []config.VzdumpOption `json:"options,omitempty"`
 	BandwidthMBps int                   `json:"bandwidthMBps,omitempty"`
+	// NoSuccessEmail: see config.Job.
+	NoSuccessEmail bool `json:"noSuccessEmail,omitempty"`
 	// Encryption: an age public key or a passphrase, never a private key.
 	EncryptRecipient  string `json:"encryptRecipient,omitempty"`
 	EncryptPassphrase string `json:"encryptPassphrase,omitempty"`
@@ -84,7 +86,7 @@ type RestoreSpec struct {
 
 func (s BackupSpec) job() config.Job {
 	return config.Job{Name: s.JobName, Notes: s.Notes, TargetID: s.Target.ID, Mode: s.Mode, Compress: s.Compress,
-		Options: s.Options, BandwidthMBps: s.BandwidthMBps, EncryptRecipient: s.EncryptRecipient, EncryptPassphrase: s.EncryptPassphrase}
+		Options: s.Options, BandwidthMBps: s.BandwidthMBps, NoSuccessEmail: s.NoSuccessEmail, EncryptRecipient: s.EncryptRecipient, EncryptPassphrase: s.EncryptPassphrase}
 }
 
 // LocalExecutor runs vzdump and restores on the node it runs on.
@@ -147,6 +149,7 @@ func (x *LocalExecutor) Backup(ctx context.Context, spec BackupSpec, ev Events) 
 		args = append(args, "--zstd", "0") // 0 = half the cores
 	}
 	args = append(args, optionArgs(job.Options)...)
+	args = append(args, mailArgs(job)...)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, argv[0], args...)

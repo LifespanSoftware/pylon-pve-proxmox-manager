@@ -105,6 +105,10 @@ type Job struct {
 	// VerifyAfter reads each new archive back from S3 and checks it (see
 	// backup.VerifyArchive) before retention runs.
 	VerifyAfter bool `json:"verifyAfter,omitempty"`
+	// NoSuccessEmail stops Proxmox emailing "vzdump backup status: backup
+	// successful" for each guest. Failures are still Pylon's own alerts (and
+	// Proxmox's mail, if a mailto is set in /etc/vzdump.conf).
+	NoSuccessEmail bool `json:"noSuccessEmail,omitempty"`
 }
 
 // VzdumpOption is one extra vzdump option, e.g. {Key: "ionice", Value: "7"}.
