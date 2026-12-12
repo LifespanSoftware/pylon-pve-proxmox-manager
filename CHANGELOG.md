@@ -9,13 +9,15 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-12
+
 ### Added
 
 - **Turn off "backup successful" emails** per job (Backups → Jobs → edit →
   Email from Proxmox). Untick **Email when a backup succeeds** and Proxmox
   stops sending a "vzdump backup status: backup successful" email for every
   guest. Pylon still alerts you when a backup fails. On by default, so
-  nothing changes until you untick it.
+  nothing changes until you untick it. Needs Proxmox VE 8.1 or later.
 
 ### Try it
 
@@ -630,7 +632,8 @@ spare node first.
 - Restores stage the archive in the node's dump directory first.
 - Doesn't create VMs or manage networking, firewall, HA, Ceph or users yet.
 
-[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/LifespanSoftware/pylon-pve-proxmox-manager/compare/v0.5.0...v0.6.0
