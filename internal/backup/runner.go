@@ -470,7 +470,7 @@ func (r *Runner) backupGuest(ctx context.Context, run *Run, gr *GuestResult, job
 	start := time.Now()
 	run.update(func() { gr.Status = "running" })
 	spec := BackupSpec{Node: gr.Node, VMID: gr.VMID, Type: gr.Type, Name: gr.Name, JobName: job.Name, Notes: job.Notes,
-		Target: target, Mode: job.Mode, Compress: job.Compress, Options: job.Options, BandwidthMBps: job.BandwidthMBps,
+		Target: target, Mode: job.Mode, Compress: job.Compress, Options: job.Options, BandwidthMBps: job.BandwidthMBps, NoSuccessEmail: job.NoSuccessEmail,
 		EncryptRecipient: job.EncryptRecipient, EncryptPassphrase: job.EncryptPassphrase}
 	res, err := ex.Backup(ctx, spec, runEvents{run, gr})
 	if err != nil {

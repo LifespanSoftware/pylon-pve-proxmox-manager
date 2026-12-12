@@ -122,7 +122,7 @@ export interface Retention { keepLast: number; keepDaily: number; keepWeekly: nu
 export interface Job {
   id: string; name: string; enabled: boolean; schedule: string; targetId: string; vmids: number[]; all: boolean; exclude?: number[]
   mode: string; compress: string; encryptRecipient?: string; encryptPassphrase?: string; hasPassphrase?: boolean
-  retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; verifyAfter?: boolean; next?: string; lastRun?: Run
+  retention: Retention; notes?: string; bandwidthMBps?: number; options?: VzdumpOption[]; verifyAfter?: boolean; noSuccessEmail?: boolean; next?: string; lastRun?: Run
 }
 
 export interface GuestResult { vmid: number; type: string; name: string; node?: string; check?: 'ok' | 'partial' | 'failed'; note?: string; status: string; error?: string; key?: string; bytes: number; durationSeconds: number; pruned: number }

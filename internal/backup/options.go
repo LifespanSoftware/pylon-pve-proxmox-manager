@@ -117,3 +117,15 @@ func hasOption(opts []config.VzdumpOption, key string) bool {
 	}
 	return false
 }
+
+// mailArgs keeps Proxmox from emailing when a backup succeeds. In
+// legacy-sendmail mode vzdump mails only the mailto in /etc/vzdump.conf (none
+// by default) and, with --mailnotification failure, only when a backup
+// fails; the default "auto" mode would otherwise send every result through
+// Proxmox's notification system to root's address.
+func mailArgs(job config.Job) []string {
+	if !job.NoSuccessEmail {
+		return nil
+	}
+	return []string{"--notification-mode", "legacy-sendmail", "--mailnotification", "failure"}
+}
