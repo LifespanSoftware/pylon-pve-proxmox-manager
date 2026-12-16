@@ -52,7 +52,8 @@ func newFilesEnv(t *testing.T) *filesEnv {
 
 func (e *filesEnv) wait(id string) *Run {
 	e.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
+	// Generous: under the race detector on a small self-hosted runner one run can take over 30 s.
+	deadline := time.Now().Add(2 * time.Minute)
 	for time.Now().Before(deadline) {
 		if run, _ := e.r.Get(id); run.Status != "running" {
 			return run

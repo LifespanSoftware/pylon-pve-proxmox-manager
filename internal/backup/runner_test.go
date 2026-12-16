@@ -55,7 +55,8 @@ head -c 3000000 /dev/urandom
 
 	wait := func(id string) *Run {
 		t.Helper()
-		deadline := time.Now().Add(30 * time.Second)
+		// Generous: under the race detector on a small self-hosted runner one run can take over 30 s.
+		deadline := time.Now().Add(2 * time.Minute)
 		for time.Now().Before(deadline) {
 			if run, _ := r.Get(id); run.Status != "running" {
 				return run
