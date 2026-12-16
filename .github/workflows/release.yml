@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, proxmox]
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       publish: ${{ steps.plan.outputs.publish }}
@@ -66,7 +66,7 @@ jobs:
 
   build:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, proxmox]
     env:
       TAG: ${{ needs.plan.outputs.tag }}
     steps:
@@ -108,7 +108,7 @@ jobs:
   publish:
     needs: [plan, build]
     if: needs.plan.outputs.publish == 'true'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, proxmox]
     permissions:
       contents: write
     env:
