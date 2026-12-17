@@ -18,6 +18,13 @@ entry before tagging. The release workflow fails if the tag has no section.
   lasts for that version only; the next release brings the bar back. Users
   who aren't admins see nothing.
 
+### Changed
+
+- **Kept out of search engines.** Pylon has no public pages, so every page
+  and reply now tells search engines not to list it (a `noindex` tag in the
+  page and an `X-Robots-Tag: noindex` header), and `/robots.txt` turns all
+  crawlers away (`Disallow: /`).
+
 ### Try it
 
 - With a newer release waiting, sign in as an admin: the bar shows on every
@@ -25,6 +32,10 @@ entry before tagging. The release workflow fails if the tag has no section.
   new** opens Updates.
 - Hide the bar and reload: it stays hidden until the next release. Sign in as
   a user who isn't an admin: no bar.
+- Open `/robots.txt` on your Pylon: it says `User-agent: *` and
+  `Disallow: /`. On the sign-in page, View Source shows
+  `<meta name="robots" content="noindex, nofollow">`, and the browser's
+  network tab shows `X-Robots-Tag: noindex, nofollow` on the page.
 
 ## [0.8.1] - 2026-12-12
 
