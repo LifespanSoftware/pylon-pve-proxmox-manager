@@ -9,6 +9,23 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ## [Unreleased]
 
+### Added
+
+- **Update available bar** for admins. When a newer Pylon release waits, a
+  bright bar shows under the top bar on every page: "Update available: vNEW
+  (you have vOLD)", the first line of what's new, **Update now** (opens the
+  usual confirm on Updates), **See what's new** and a hide button. Hiding
+  lasts for that version only; the next release brings the bar back. Users
+  who aren't admins see nothing.
+
+### Try it
+
+- With a newer release waiting, sign in as an admin: the bar shows on every
+  page. **Update now** opens "Update to vNEW now?" on Updates; **See what's
+  new** opens Updates.
+- Hide the bar and reload: it stays hidden until the next release. Sign in as
+  a user who isn't an admin: no bar.
+
 ## [0.8.1] - 2026-12-12
 
 ### Added
