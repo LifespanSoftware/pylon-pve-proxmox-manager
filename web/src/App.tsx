@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import { Activity, ArchiveRestore, Bot, Bug, CalendarClock, ChevronRight, ClipboardCheck, CloudUpload, Construction, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, RefreshCw, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
+import { Activity, ArchiveRestore, Bot, Bug, CalendarClock, ChevronRight, ClipboardCheck, CloudUpload, Construction, Database, Disc3, History, Eraser, EthernetPort, ServerCog, HardDrive, LayoutDashboard, ListChecks, CircleArrowUp, LogOut, Moon, Network, PartyPopper, RefreshCw, Rocket, ScrollText, Server, Users as UsersIcon, X, Settings as Cog, Sun, Zap } from 'lucide-react'
 import { api, featureOn, Me, Resource, setMaintenanceHandler, setUnauthorizedHandler, pve, UpdateStatus } from './api'
 import { Spinner, usePoll } from './ui'
+import { ASK_UPDATE_KEY, BANNER_HIDDEN_KEY, updateBanner } from './updateBanner'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Guests from './pages/Guests'
@@ -64,6 +65,18 @@ function useTheme(): [string, () => void] {
 }
 
 /** Tells this browser once that Pylon's version changed since its last visit. */
+/** The update-available bar's state for admins, hidden per release in this browser. */
+function useUpdateBar(upd: UpdateStatus | null | undefined, admin: boolean) {
+  const [hidden, setHidden] = useState<string | null>(() => { try { return localStorage.getItem(BANNER_HIDDEN_KEY) } catch { return null } })
+  const banner = admin ? updateBanner(upd, hidden) : null
+  const hide = () => {
+    if (!banner) return
+    try { localStorage.setItem(BANNER_HIDDEN_KEY, banner.key) } catch { /* private mode: hidden until the page closes */ }
+    setHidden(banner.key)
+  }
+  return { banner, hide }
+}
+
 function useJustUpdated(version: string) {
   const key = 'pylon-seen-version'
   const [from] = useState(() => { try { return localStorage.getItem(key) || '' } catch { return '' } })
@@ -159,6 +172,7 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
   const upd = usePoll(() => api<UpdateStatus>('/api/updates'), 15 * 60 * 1000)
   const errs = usePoll(() => (me.rights.audit ? api<{ open: number }>('/api/errors?count=1') : Promise.resolve({ open: 0 })), 60 * 1000)
   const justUpdated = useJustUpdated(me.version)
+  const updateBar = useUpdateBar(upd.data, me.admin)
   const resources = res.data || []
   const guestCount = resources.filter((r) => (r.type === 'qemu' || r.type === 'lxc') && !r.template).length
   const page = route[0]
@@ -248,6 +262,22 @@ function Shell({ route, go, theme, toggleTheme, onLogout }: { route: string[]; g
             <Bell go={go} />
             {(() => { const n = resources.filter((r) => r.type === 'node' && r.status === 'online').length; return <span className="badge"><span className="dot ok" />{n} node{n === 1 ? '' : 's'} online</span> })()}
           </header>
+          {updateBar.banner && (
+            <div className="upbar" role="status" aria-live="polite">
+              <Rocket size={17} aria-hidden="true" />
+              <div className="upbar-text">
+                <b>Update available: {updateBar.banner.newVersion}</b> (you have {updateBar.banner.currentVersion})
+                {updateBar.banner.whatsNew && <span className="upbar-news">{updateBar.banner.whatsNew}</span>}
+              </div>
+              <div className="upbar-actions">
+                {updateBar.banner.canInstall && me.rights.configure && (
+                  <button className="btn sm upbar-go" onClick={() => { try { sessionStorage.setItem(ASK_UPDATE_KEY, updateBar.banner!.key) } catch { /* the Updates page still opens */ } go('updates') }}>Update now</button>
+                )}
+                <button className="btn sm upbar-more" onClick={() => go('updates')}>See what's new</button>
+                <button className="btn ghost icon sm upbar-hide" onClick={updateBar.hide} aria-label={`Hide until the release after ${updateBar.banner.newVersion}`} title="Hide until the next release"><X size={15} /></button>
+              </div>
+            </div>
+          )}
           {me.maintenance && (
             <div className="callout warn" style={{ margin: '12px 24px 0', alignItems: 'center' }}>
               <Construction size={17} color="var(--warn)" />

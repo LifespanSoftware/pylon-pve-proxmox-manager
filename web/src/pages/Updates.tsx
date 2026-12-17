@@ -1,5 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Circle, CircleArrowUp, Clock, Download, ExternalLink, History, PauseCircle, RefreshCw, Undo2, XCircle } from 'lucide-react'
+import { ASK_UPDATE_KEY } from '../updateBanner'
 import { api, KeptVersion, UpdateProgress, UpdateStatus } from '../api'
 import { useMe } from '../App'
 import { ago, bytes, Callout, Card, Confirm, dateTime, Field, Spinner, until, usePoll, useToast } from '../ui'
@@ -196,8 +197,16 @@ export default function Updates() {
   const [busy, setBusy] = useState(false)
   const [watching, setWatching] = useState(false)
   const [goBack, setGoBack] = useState<KeptVersion | null>(null)
+  // The update bar's Update now: ask once to install the release it named.
+  const [askUpdate, setAskUpdate] = useState(false)
   const s = st.data
   useEffect(() => { if (s?.running) setWatching(true) }, [s?.running])
+  useEffect(() => {
+    if (!s) return
+    let asked: string | null = null
+    try { asked = sessionStorage.getItem(ASK_UPDATE_KEY); sessionStorage.removeItem(ASK_UPDATE_KEY) } catch { /* nothing asked */ }
+    if (asked && s.updateAvailable && s.latest?.tag === asked && s.managed && me.rights.configure && !s.running) setAskUpdate(true)
+  }, [s?.latest?.tag]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!s) return <Spinner />
 
   const start = async (force = false) => {
@@ -346,6 +355,9 @@ export default function Updates() {
           <ReleaseNotes text={s.latest.notes} />
         </Card>
       )}
+      {askUpdate && s.latest && <Confirm title={`Update to ${s.latest.tag} now?`} confirm={`Update to ${s.latest.tag}`}
+        body={<>Pylon backs up its settings, installs {s.latest.tag} and restarts; this page follows each step and reconnects by itself. If the new version doesn't start, the previous one is put back.</>}
+        onConfirm={async () => { setAskUpdate(false); await start(false) }} onClose={() => setAskUpdate(false)} />}
       {goBack && <Confirm title={`Go back to ${goBack.version}?`} confirm={`Go back to ${goBack.version}`} danger
         body={<>Pylon backs up your data, puts {goBack.version} back and restarts; this page follows it and reloads. Automatic updates pause until you resume them.</>}
         onClose={() => setGoBack(null)} onConfirm={async () => {
