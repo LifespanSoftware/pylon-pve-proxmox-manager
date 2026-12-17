@@ -130,6 +130,7 @@ type authKey struct{}
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /health", s.health)
+	m.HandleFunc("GET /robots.txt", robotsTxt)
 	// Claude connector: OAuth and MCP (their own auth, no session cookie).
 	m.HandleFunc("GET /.well-known/oauth-protected-resource", s.protectedResource)
 	m.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.protectedResource)
@@ -277,6 +278,8 @@ func (s *Server) Handler() http.Handler {
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// Pylon has no public pages: everything is a sign-in or sits behind one.
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'")
@@ -284,8 +287,20 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
+// robotsTxt keeps every crawler out: Pylon has no public pages.
+func robotsTxt(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+}
+
+// webDist replaces the embedded web UI in tests when it hasn't been built.
+var webDist fs.FS
+
 func (s *Server) static() http.Handler {
-	sub, _ := fs.Sub(distFS, "dist")
+	sub := webDist
+	if sub == nil {
+		sub, _ = fs.Sub(distFS, "dist")
+	}
 	files := http.FileServerFS(sub)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
