@@ -87,6 +87,19 @@ feature flags and maintenance mode.
 
 ### Still to do
 
+- **Report problems visitors hit in their browser, including the robot check failing** (S)
+  - **Why:** on 20 December 2026 MaindeePools' newsletter sign-up failed in visitors' browsers (the robot check couldn't load
+    or solve its puzzle) and no log caught it, because the server never heard from the form.
+  - **Robot check:** report when the check's script won't load, the puzzle can't be fetched, it errors or expires, or the
+    form is sent without an answer, with the form's name and which step failed. This app has no robot check yet: do this when it gets one.
+  - **The rest of the app:** also report pictures, scripts and styles that fail to load (including a page's code after an
+    update), requests to the app's own server that fail or answer 5xx, forms whose sending fails, and pages that crash.
+  - Reports go to the app's own error log, grouped like server errors and marked "browser", so Errors, Needs attention and
+    the connector's `recent_errors` show them. One report per kind per page view, a limit per visitor on the server, and
+    no form contents, email addresses or tokens. The report address needs no sign-in and no robot check.
+  - Network Manager (built in the Knowledge Bank): flag any app whose form gets refusals but no passes for a day.
+  - Test: block the check's script (or cdn.tavvi.app) in a browser test and confirm a "browser" error is logged.
+  - Today: `web/src/report.ts` reports uncaught errors and rejected promises; failed loads and failed requests to Pylon's API go unreported. Pylon has no public forms, so the robot check part only applies if it ever gets one.
 - **Read-only API key for the Knowledge Bank (S):** a key the bank can use to
   show Pylon's backup health on its Proxmox page, without the OAuth connector.
 - **Browser checks for the checklist (M):** Pylon's automatic checks are
