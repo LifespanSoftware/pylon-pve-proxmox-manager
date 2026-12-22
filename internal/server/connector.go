@@ -21,7 +21,7 @@ import (
 
 type changeRequest struct {
 	ID        string            `json:"id"`
-	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup | resolve_error | update | rollback
+	Kind      string            `json:"kind"` // run_job | job_enabled | check_backups | host_config_backup | resolve_error | maintenance | feature_flag | update | rollback
 	Params    map[string]string `json:"params"`
 	Summary   string            `json:"summary"` // in words, for the admin
 	Reason    string            `json:"reason"`
@@ -86,6 +86,36 @@ func (s *Server) describe(kind string, p map[string]string) (string, error) {
 			return "", errors.New("that error is already resolved")
 		}
 		return fmt.Sprintf("Mark the error %q (%d×) as resolved", clipText(g.Message, 100), g.Count), nil
+	case "maintenance":
+		if len(p["message"]) > 500 {
+			return "", errors.New("keep the message under 500 characters")
+		}
+		on := cfg.Maintenance.Enabled
+		if p["enabled"] != "true" {
+			delete(p, "message")
+			if !on {
+				return "", errors.New("maintenance mode is already off")
+			}
+			return "Turn maintenance mode off", nil
+		}
+		if on && (p["message"] == "" || p["message"] == cfg.Maintenance.Message) {
+			return "", errors.New("maintenance mode is already on")
+		}
+		return fmt.Sprintf("Turn maintenance mode on (only admins get in; everyone else sees %q)", maintenanceMessage(config.Maintenance{Message: p["message"]})), nil
+	case "feature_flag":
+		f, ok := featureByID(p["feature"])
+		if !ok {
+			ids := []string{}
+			for _, x := range Features {
+				ids = append(ids, x.ID)
+			}
+			return "", fmt.Errorf("no feature %q; features are %s", p["feature"], strings.Join(ids, ", "))
+		}
+		on := p["enabled"] == "true"
+		if s.on(f.ID) == on {
+			return "", fmt.Errorf("%s is already %s", f.Label, onOff(on))
+		}
+		return fmt.Sprintf("Turn the feature %q %s", f.Label, onOff(on)), nil
 	case "update":
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -123,14 +153,14 @@ func requestTool(kind string) func(c mcpCall, a map[string]any) (any, error) {
 	return func(c mcpCall, a map[string]any) (any, error) {
 		s := c.s
 		p := map[string]string{}
-		for _, k := range []string{"job_id", "target_id", "error_id", "version"} {
+		for _, k := range []string{"job_id", "target_id", "error_id", "version", "feature", "message"} {
 			if v := argStr(a, k); v != "" {
 				p[k] = strings.TrimPrefix(v, "error:")
 			}
 		}
 		if e, ok := a["enabled"].(bool); ok {
 			p["enabled"] = fmt.Sprint(e)
-		} else if kind == "job_enabled" {
+		} else if kind == "job_enabled" || kind == "maintenance" || kind == "feature_flag" {
 			return nil, errors.New("enabled (true or false) is required")
 		}
 		reason := argStr(a, "reason")
@@ -173,7 +203,7 @@ func requestTool(kind string) func(c mcpCall, a map[string]any) (any, error) {
 		}
 		s.storeRequest(req)
 		s.audit(c.r, c.actor(), "connector.request", req.Summary, "reason: "+req.Reason, nil)
-		return map[string]any{"request": req, "note": "nothing changes until an admin approves it in Pylon (System → Claude connector); check list_requests"}, nil
+		return map[string]any{"request": req, "note": "nothing changes until an admin approves it in Pylon (System → Claude connector); check list_change_requests"}, nil
 	}
 }
 
@@ -246,6 +276,14 @@ func (s *Server) applyRequest(r *http.Request, req *changeRequest, auth pve.Auth
 	case "resolve_error":
 		if s.Errors.Resolve([]string{req.Params["error_id"]}, true, who) == 0 {
 			err = errors.New("the error was already resolved or deleted")
+		}
+	case "maintenance":
+		_, err = s.setMaintenance(config.Maintenance{Enabled: req.Params["enabled"] == "true", Message: req.Params["message"]}, who)
+	case "feature_flag":
+		if _, ok := featureByID(req.Params["feature"]); !ok {
+			err = errors.New("that feature no longer exists")
+		} else {
+			err = s.setFeatures(map[string]bool{req.Params["feature"]: req.Params["enabled"] == "true"})
 		}
 	case "update":
 		ctx := context.Background()

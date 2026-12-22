@@ -17,9 +17,20 @@ entry before tagging. The release workflow fails if the tag has no section.
   usual confirm on Updates), **See what's new** and a hide button. Hiding
   lasts for that version only; the next release brings the bar back. Users
   who aren't admins see nothing.
+- **Claude connector: the rest of the standard tools**, under the same names
+  as in the other Lifespan Software apps. Claude can now read the errors
+  grouped by cause (`error_groups`), what Pylon printed since it last started
+  (`server_log`, with secrets, user names and visitors' addresses taken out)
+  and the bell (`notifications`), and try a check without saving it
+  (`probe`). With **Let Claude suggest and request changes** on, it can also
+  ask for maintenance mode or a feature to be switched (`request_maintenance`,
+  `request_feature_flag`; an admin approves each one) and keep a lesson in
+  your Knowledge Bank (`remember`), which refuses names and email addresses.
 
 ### Changed
 
+- The connector's `list_requests` is now called `list_change_requests`, as in
+  the other apps. The old name still works.
 - **Kept out of search engines.** Pylon has no public pages, so every page
   and reply now tells search engines not to list it (a `noindex` tag in the
   page and an `X-Robots-Tag: noindex` header), and `/robots.txt` turns all
@@ -36,6 +47,17 @@ entry before tagging. The release workflow fails if the tag has no section.
   `Disallow: /`. On the sign-in page, View Source shows
   `<meta name="robots" content="noindex, nofollow">`, and the browser's
   network tab shows `X-Robots-Tag: noindex, nofollow` on the page.
+- Sign in with a wrong password once, then ask Claude (Pylon connector, in a
+  new chat) for the server log: the failed sign-in is there, without the user
+  name or address.
+- Ask Claude for Pylon's error groups and notifications: they match
+  System → Errors and the bell.
+- With **Let Claude suggest and request changes** on, ask Claude to turn
+  maintenance mode on with a message: nothing changes until you approve it in
+  System → Claude connector, then a user who isn't an admin sees the message.
+  Ask for it to be turned off and approve that too.
+- With the Knowledge Bank set up in Settings, ask Claude to remember
+  something about how you like Pylon run: it's in the bank a moment later.
 
 ## [0.8.1] - 2026-12-12
 

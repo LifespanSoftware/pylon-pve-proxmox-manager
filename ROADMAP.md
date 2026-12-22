@@ -85,6 +85,10 @@ Try-it checklist, Knowledge Bank feedback and facts, signed-in devices, the
 alerts bell with email and ntfy, SMTP email settings, invite by email,
 feature flags and maintenance mode.
 
+Since 0.8.1: the update bar, kept out of search engines, and the rest of the
+standard connector tools (`error_groups`, `server_log`, `notifications`,
+`probe`, `remember`, `request_maintenance`, `request_feature_flag`).
+
 ### Still to do
 
 - **Report problems visitors hit in their browser, including the robot check failing** (S)

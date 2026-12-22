@@ -293,6 +293,32 @@ func (s *Server) getFeatures(w http.ResponseWriter, r *http.Request, _ *session)
 	writeJSON(w, http.StatusOK, out)
 }
 
+func featureByID(id string) (feature, bool) {
+	for _, f := range Features {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return feature{}, false
+}
+
+// setFeatures saves known features; one at its default isn't stored.
+func (s *Server) setFeatures(in map[string]bool) error {
+	return s.Cfg.Update(func(c *config.Config) error {
+		if c.Features == nil {
+			c.Features = map[string]bool{}
+		}
+		for id, on := range in {
+			if f, _ := featureByID(id); on == f.Default {
+				delete(c.Features, id)
+			} else {
+				c.Features[id] = on
+			}
+		}
+		return nil
+	})
+}
+
 // PUT /api/features {id: on, ...}
 func (s *Server) putFeatures(w http.ResponseWriter, r *http.Request, ss *session) {
 	var in map[string]bool
@@ -300,13 +326,9 @@ func (s *Server) putFeatures(w http.ResponseWriter, r *http.Request, ss *session
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	known := map[string]feature{}
-	for _, f := range Features {
-		known[f.ID] = f
-	}
 	var changed []string
 	for id, on := range in {
-		f, ok := known[id]
+		f, ok := featureByID(id)
 		if !ok {
 			writeErr(w, http.StatusBadRequest, fmt.Errorf("no feature %q", id))
 			return
@@ -315,19 +337,7 @@ func (s *Server) putFeatures(w http.ResponseWriter, r *http.Request, ss *session
 			changed = append(changed, f.Label+" "+onOff(on))
 		}
 	}
-	err := s.Cfg.Update(func(c *config.Config) error {
-		if c.Features == nil {
-			c.Features = map[string]bool{}
-		}
-		for id, on := range in {
-			if on == known[id].Default {
-				delete(c.Features, id)
-			} else {
-				c.Features[id] = on
-			}
-		}
-		return nil
-	})
+	err := s.setFeatures(in)
 	s.audit(r, ss.User, "features", "", strings.Join(changed, ", "), err)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -353,6 +363,20 @@ func maintenanceMessage(m config.Maintenance) string {
 	return m.Message
 }
 
+// setMaintenance saves the switch, noting since when and by whom it's on.
+func (s *Server) setMaintenance(in config.Maintenance, by string) (config.Maintenance, error) {
+	before := s.Cfg.Get().Maintenance
+	switch {
+	case in.Enabled && !before.Enabled:
+		in.Since, in.By = time.Now().UTC(), by
+	case in.Enabled:
+		in.Since, in.By = before.Since, before.By
+	default:
+		in.Since, in.By = time.Time{}, ""
+	}
+	return in, s.Cfg.Update(func(c *config.Config) error { c.Maintenance = in; return nil })
+}
+
 func (s *Server) getMaintenance(w http.ResponseWriter, r *http.Request, _ *session) {
 	writeJSON(w, http.StatusOK, s.Cfg.Get().Maintenance)
 }
@@ -368,15 +392,7 @@ func (s *Server) putMaintenance(w http.ResponseWriter, r *http.Request, ss *sess
 		writeErr(w, http.StatusBadRequest, errors.New("keep the message under 500 characters"))
 		return
 	}
-	before := s.Cfg.Get().Maintenance
-	if in.Enabled && !before.Enabled {
-		in.Since, in.By = time.Now().UTC(), ss.User
-	} else if in.Enabled {
-		in.Since, in.By = before.Since, before.By
-	} else {
-		in.Since, in.By = time.Time{}, ""
-	}
-	err := s.Cfg.Update(func(c *config.Config) error { c.Maintenance = in; return nil })
+	in, err := s.setMaintenance(in, ss.User)
 	detail := "off"
 	if in.Enabled {
 		detail = "on: " + maintenanceMessage(in)
@@ -389,4 +405,3 @@ func (s *Server) putMaintenance(w http.ResponseWriter, r *http.Request, ss *sess
 	// Signed-in non-admins see the message on their next request.
 	writeJSON(w, http.StatusOK, in)
 }
-
