@@ -193,14 +193,14 @@ export function KnowledgeBankCard() {
       <div className="stack" style={{ gap: 14 }}>
         <div className="small">Your Knowledge Bank learns from your apps. Pylon has no AI of its own, so it sends feedback and lasting facts only: when you approve or turn down one of Claude's requests or suggestions, and settings that show a preference (when updates run, where alerts go). Nothing about your guests or backups' contents is sent.</div>
         {s.configured
-          ? <div className="row small"><CheckCircle2 size={16} color="var(--ok)" />Connected to <code>{s.url}</code>{s.from === 'environment' ? ' (from KNOWLEDGE_BANK_URL and KNOWLEDGE_BANK_KEY in /etc/default/pylon)' : ''}.</div>
+          ? <div className="row small"><CheckCircle2 size={16} color="var(--ok)" />Connected to <code>{s.url}</code>{s.from === 'environment' ? ' (from TAVVI_APP_KEY in /etc/default/pylon)' : ''}.</div>
           : <div className="small muted">Not connected.</div>}
         {s.from === 'environment'
           ? <div className="small muted">To change it, edit /etc/default/pylon on the node and restart Pylon.</div>
           : <div className="form-grid">
-            <Field label="Bank address" hint="e.g. https://bank.example.com"><input className="input mono" value={url} disabled={!can} onChange={(e) => setUrl(e.target.value)} spellCheck={false} /></Field>
-            <Field label="Hub key" hint={s.savedHasKey ? 'Saved. Leave empty to keep it.' : 'Bank admin → Apps → Issue hub key'}>
-              <input className="input mono" type="password" value={key} disabled={!can} onChange={(e) => setKey(e.target.value)} placeholder={s.savedHasKey ? '••••••••' : 'kb_pylon_…'} autoComplete="off" />
+            <Field label="Tavvi.app API address" hint="Leave empty for https://api.tavvi.app"><input className="input mono" value={url} placeholder="https://api.tavvi.app" disabled={!can} onChange={(e) => setUrl(e.target.value)} spellCheck={false} /></Field>
+            <Field label="App key" hint={s.savedHasKey ? 'Saved. Leave empty to keep it.' : 'Network Manager → Apps → Pylon → New key'}>
+              <input className="input mono" type="password" value={key} disabled={!can} onChange={(e) => setKey(e.target.value)} placeholder={s.savedHasKey ? '••••••••' : 'tk_pylon_…'} autoComplete="off" />
             </Field>
           </div>}
         {me.rights.configure && <div className="row">

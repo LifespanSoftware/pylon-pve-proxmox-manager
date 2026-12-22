@@ -12,15 +12,15 @@ import (
 func TestClient(t *testing.T) {
 	var got []map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("x-api-key") != "kb_pylon_x" {
+		if r.Header.Get("Authorization") != "Bearer tk_pylon_x" {
 			w.WriteHeader(401)
 			_, _ = w.Write([]byte(`{"type":"error","error":{"type":"auth","message":"bad key"}}`))
 			return
 		}
 		switch r.URL.Path {
-		case "/api/profile":
+		case "/v1/memory/profile":
 			_, _ = w.Write([]byte(`{"memories":[{"content":"a"}]}`))
-		case "/api/remember", "/api/feedback":
+		case "/v1/memory/remember", "/v1/memory/feedback":
 			var m map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&m)
 			m["path"] = r.URL.Path
@@ -33,9 +33,12 @@ func TestClient(t *testing.T) {
 	defer srv.Close()
 	ctx := context.Background()
 	if New("", "").Configured() || New(srv.URL, "").Configured() {
-		t.Error("configured without both settings")
+		t.Error("configured without an app key")
 	}
-	c := New(srv.URL+"/", "kb_pylon_x")
+	if c := New("", "tk_pylon_x"); !c.Configured() || c.URL != DefaultURL {
+		t.Errorf("with only a key: %+v", c)
+	}
+	c := New(srv.URL+"/v1/", "tk_pylon_x")
 	if _, err := c.Profile(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +52,7 @@ func TestClient(t *testing.T) {
 		t.Errorf("sent %v", got)
 	}
 	_, err := New(srv.URL, "wrong").Profile(ctx)
-	if err == nil || !strings.Contains(err.Error(), "hub key was refused") {
+	if err == nil || !strings.Contains(err.Error(), "app key was refused") {
 		t.Errorf("bad key: %v", err)
 	}
 }

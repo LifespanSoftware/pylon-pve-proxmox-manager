@@ -210,9 +210,9 @@ func TestProbeAndRemember(t *testing.T) {
 	if r, ok := m.call(t, "remember", map[string]any{"content": "Backups run after 2am"}); ok || !strings.Contains(r["error"].(string), "isn't set up") {
 		t.Fatalf("remember without a bank: %v", r)
 	}
-	t.Setenv("KNOWLEDGE_BANK_URL", bank.URL)
-	t.Setenv("KNOWLEDGE_BANK_KEY", "kb_pylon_test")
-	if r, ok := m.call(t, "remember", map[string]any{"content": "Backups run after 2am", "kind": "preference"}); !ok || got["path"] != "/api/remember" || got["kind"] != "preference" || got["topic"] != "pylon" {
+	t.Setenv("TAVVI_API_URL", bank.URL)
+	t.Setenv("TAVVI_APP_KEY", "tk_pylon_test")
+	if r, ok := m.call(t, "remember", map[string]any{"content": "Backups run after 2am", "kind": "preference"}); !ok || got["path"] != "/v1/memory/remember" || got["kind"] != "preference" || got["topic"] != "pylon" {
 		t.Fatalf("remember: %v, bank got %v", r, got)
 	}
 	for _, bad := range []map[string]any{{"content": "jane@pve likes it"}, {"content": ""}, {"content": "x", "kind": "gossip"}} {
