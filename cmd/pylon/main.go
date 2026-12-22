@@ -82,6 +82,7 @@ func main() {
 		}
 		*insecureHTTP = true
 	}
+	server.CaptureLog(os.Stderr) // the connector's server_log
 	cfgStore, err := config.Open(filepath.Join(*dataDir, "config.json"))
 	if err != nil {
 		log.Fatal(err)
