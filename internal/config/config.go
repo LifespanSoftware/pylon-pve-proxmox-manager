@@ -148,7 +148,7 @@ type Config struct {
 	// Alerts says where new problems are sent besides the bell in Pylon.
 	Alerts Alerts `json:"alerts"`
 	// KnowledgeBank is the owner's Knowledge Bank hub, for feedback and
-	// lasting facts. KNOWLEDGE_BANK_URL and KNOWLEDGE_BANK_KEY override it.
+	// lasting facts. TAVVI_API_URL and TAVVI_APP_KEY override it.
 	KnowledgeBank KnowledgeBank `json:"knowledgeBank"`
 	// Features switches parts of Pylon on or off (see server.Features);
 	// a feature not listed has its default.

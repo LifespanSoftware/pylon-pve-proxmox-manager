@@ -1,5 +1,6 @@
 // Package kb sends Pylon's feedback and lasting facts to the owner's
-// Knowledge Bank hub (KNOWLEDGE_BANK_URL, KNOWLEDGE_BANK_KEY). Pylon has no
+// Knowledge Bank through the Tavvi.app API ({TAVVI_API_URL}/v1/memory, with
+// Pylon's app key, TAVVI_APP_KEY, from Network Manager > Apps). Pylon has no
 // AI of its own, so it only uses the bank's learning API. Calls are
 // fire-and-forget with a short timeout: they never hold up or fail Pylon's
 // own work.
@@ -19,6 +20,9 @@ import (
 
 const Timeout = 4 * time.Second
 
+// DefaultURL is the API's address when none is set.
+const DefaultURL = "https://api.tavvi.app"
+
 // Kinds of memory the bank takes.
 var Kinds = []string{"preference", "fact", "lesson", "pattern", "goal"}
 
@@ -29,11 +33,15 @@ type Client struct {
 }
 
 func New(url, key string) *Client {
-	return &Client{URL: strings.TrimRight(strings.TrimSpace(url), "/"), Key: strings.TrimSpace(key), HTTP: &http.Client{Timeout: Timeout}}
+	url = strings.TrimSuffix(strings.TrimRight(strings.TrimSpace(url), "/"), "/v1")
+	if url == "" {
+		url = DefaultURL
+	}
+	return &Client{URL: url, Key: strings.TrimSpace(key), HTTP: &http.Client{Timeout: Timeout}}
 }
 
-// Configured: both the address and the key are set.
-func (c *Client) Configured() bool { return c != nil && c.URL != "" && c.Key != "" }
+// Configured: there's an app key (the address has a default).
+func (c *Client) Configured() bool { return c != nil && c.Key != "" }
 
 func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte, error) {
 	if !c.Configured() {
@@ -50,7 +58,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-api-key", c.Key)
+	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("User-Agent", "pylon")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -74,7 +82,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 			}
 		}
 		if resp.StatusCode == http.StatusUnauthorized {
-			msg = "the hub key was refused"
+			msg = "the app key was refused"
 		}
 		return nil, fmt.Errorf("Knowledge Bank answered %s: %s", resp.Status, clip(msg, 200))
 	}
@@ -83,7 +91,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any) ([]byte,
 
 // Remember stores one lasting fact. kind is one of Kinds.
 func (c *Client) Remember(ctx context.Context, kind, content, topic string) error {
-	_, err := c.do(ctx, http.MethodPost, "/api/remember", map[string]any{"kind": kind, "content": clip(content, 1000), "topic": topic, "source": "pylon"})
+	_, err := c.do(ctx, http.MethodPost, "/v1/memory/remember", map[string]any{"kind": kind, "content": clip(content, 1000), "topic": topic, "source": "pylon"})
 	return err
 }
 
@@ -93,14 +101,14 @@ func (c *Client) Feedback(ctx context.Context, content string, approved bool, to
 	if note != "" {
 		body["note"] = clip(note, 500)
 	}
-	_, err := c.do(ctx, http.MethodPost, "/api/feedback", body)
+	_, err := c.do(ctx, http.MethodPost, "/v1/memory/feedback", body)
 	return err
 }
 
 // Profile is what the bank knows for Pylon; Pylon only uses it to test the
 // connection and to say how many memories there are.
 func (c *Client) Profile(ctx context.Context) (map[string]any, error) {
-	b, err := c.do(ctx, http.MethodGet, "/api/profile", nil)
+	b, err := c.do(ctx, http.MethodGet, "/v1/memory/profile", nil)
 	if err != nil {
 		return nil, err
 	}

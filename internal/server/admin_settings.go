@@ -111,11 +111,11 @@ func (s *Server) testEmail(w http.ResponseWriter, r *http.Request, ss *session) 
 
 // ---- Knowledge Bank ----
 
-// kb is the Knowledge Bank client: KNOWLEDGE_BANK_URL and KNOWLEDGE_BANK_KEY
-// when both are set, otherwise Settings.
+// kb is the Knowledge Bank client: TAVVI_APP_KEY (and TAVVI_API_URL, if it
+// isn't the usual address) when set, otherwise Settings.
 func (s *Server) kb() (*kb.Client, string) {
-	if u, k := os.Getenv("KNOWLEDGE_BANK_URL"), os.Getenv("KNOWLEDGE_BANK_KEY"); u != "" && k != "" {
-		return kb.New(u, k), "environment"
+	if k := strings.TrimSpace(os.Getenv("TAVVI_APP_KEY")); k != "" {
+		return kb.New(os.Getenv("TAVVI_API_URL"), k), "environment"
 	}
 	c := s.Cfg.Get().KnowledgeBank
 	return kb.New(c.URL, c.Key), "settings"
@@ -166,7 +166,7 @@ func (s *Server) putKB(w http.ResponseWriter, r *http.Request, ss *session) {
 	}
 	in.URL = strings.TrimRight(strings.TrimSpace(in.URL), "/")
 	if in.URL != "" && !strings.HasPrefix(in.URL, "https://") && !strings.HasPrefix(in.URL, "http://") {
-		writeErr(w, http.StatusBadRequest, errors.New("the address starts with https://, e.g. https://bank.example.com"))
+		writeErr(w, http.StatusBadRequest, errors.New("the address starts with https://, e.g. https://api.tavvi.app"))
 		return
 	}
 	before := s.Cfg.Get().KnowledgeBank

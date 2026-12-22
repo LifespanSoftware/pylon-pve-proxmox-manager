@@ -498,8 +498,8 @@ func TestKnowledgeBankFeedback(t *testing.T) {
 		_, _ = w.Write([]byte(`{"memories":[]}`))
 	}))
 	defer bank.Close()
-	t.Setenv("KNOWLEDGE_BANK_URL", bank.URL)
-	t.Setenv("KNOWLEDGE_BANK_KEY", "kb_pylon_test")
+	t.Setenv("TAVVI_API_URL", bank.URL)
+	t.Setenv("TAVVI_APP_KEY", "tk_pylon_test")
 	e := newEnv(t)
 	admin := e.login("root@pam")
 	if w := e.do("GET", "/api/knowledge-bank", admin, nil); !strings.Contains(w.Body.String(), `"from":"environment"`) {
@@ -528,7 +528,7 @@ func TestKnowledgeBankFeedback(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(got) != 2 || got[1]["path"] != "/api/feedback" || got[1]["approved"] != false || !strings.Contains(got[1]["content"].(string), "Turn off backup job") {
+	if len(got) != 2 || got[1]["path"] != "/v1/memory/feedback" || got[1]["approved"] != false || !strings.Contains(got[1]["content"].(string), "Turn off backup job") {
 		t.Fatalf("sent to the bank: %v", got)
 	}
 }

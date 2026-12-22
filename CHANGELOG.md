@@ -29,6 +29,10 @@ entry before tagging. The release workflow fails if the tag has no section.
 
 ### Changed
 
+- **Settings → Knowledge Bank uses Pylon's Tavvi.app key** instead of the old
+  hub key: make one in Network Manager → Apps, and leave the address empty.
+  In `/etc/default/pylon`, `TAVVI_APP_KEY` replaces `KNOWLEDGE_BANK_URL` and
+  `KNOWLEDGE_BANK_KEY`, which are no longer read.
 - The connector's `list_requests` is now called `list_change_requests`, as in
   the other apps. The old name still works.
 - **Kept out of search engines.** Pylon has no public pages, so every page
@@ -56,6 +60,8 @@ entry before tagging. The release workflow fails if the tag has no section.
   maintenance mode on with a message: nothing changes until you approve it in
   System → Claude connector, then a user who isn't an admin sees the message.
   Ask for it to be turned off and approve that too.
+- Settings → Knowledge Bank: paste an app key from Network Manager → Apps,
+  leave the address empty, save, then **Test connection**: it says Connected.
 - With the Knowledge Bank set up in Settings, ask Claude to remember
   something about how you like Pylon run: it's in the bank a moment later.
 
