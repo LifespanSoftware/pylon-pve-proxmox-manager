@@ -4,7 +4,8 @@ A suggested plan, not a promise. It is ordered by what makes Pylon safer to
 rely on first, then what makes it more useful. Sizes are rough: **S** is a day
 or two, **M** about a week, **L** several weeks.
 
-Pylon is at v0.7.0. When it was at v0.3.0, the first real-node run turned up four bugs in a single
+Pylon is at v0.8.1, with more waiting to be released (see Unreleased in the
+[changelog](CHANGELOG.md)). When it was at v0.3.0, the first real-node run turned up four bugs in a single
 evening: `local` storage without backup content, unprivileged container
 permissions, Proxmox's Token ID format, and a token without permissions. All
 were things the simulated cluster couldn't catch, which shapes the first
@@ -31,7 +32,7 @@ it, go back to the plain name inside a Pylon-only subfolder of `dump/`. Until
 CI covers it, this needs one manual restore.
 
 ### Backup verification · M
-~~Check a backup without restoring it~~: done (unreleased). Pylon downloads
+~~Check a backup without restoring it~~: done (0.5.0). Pylon downloads
 the archive, checks its size and SHA-256 against the manifest, decrypts it
 when it has the key, decompresses it and reads the VMA or tar inside through.
 It runs on demand (one backup, or the latest of each guest) and after each
@@ -85,7 +86,7 @@ Try-it checklist, Knowledge Bank feedback and facts, signed-in devices, the
 alerts bell with email and ntfy, SMTP email settings, invite by email,
 feature flags and maintenance mode.
 
-Since 0.8.1: the update bar, kept out of search engines, and the rest of the
+Since 0.8.1 (not released yet): the update bar, kept out of search engines, and the rest of the
 standard connector tools (`error_groups`, `server_log`, `notifications`,
 `probe`, `remember`, `request_maintenance`, `request_feature_flag`).
 
@@ -178,13 +179,13 @@ its own UI, jobs and history.
   already self-update via `pylon-update`).
 
 ### Steps
-1. ~~**Refactor (M)**~~: done (unreleased). `backup.Executor` runs work on a
+1. ~~**Refactor (M)**~~: done (0.4.0). `backup.Executor` runs work on a
    node; the runner plans and records it.
-2. ~~**Agent role and pairing (L)**~~: done (unreleased), with one change from
+2. ~~**Agent role and pairing (L)**~~: done (0.4.0), with one change from
    the design above: agents long-poll over HTTPS with a per-agent secret and
    a pinned hub certificate instead of mutual TLS, so they work through
    reverse proxies and tunnels that end TLS.
-3. ~~**Guest placement (S)**~~: done (unreleased). Nodes back up in parallel.
+3. ~~**Guest placement (S)**~~: done (0.4.0). Nodes back up in parallel.
 4. **Multiple datacenters (M):** config, datacenter switcher, keyed IDs,
    bucket layout with migration of old keys.
 5. **Hub-down behaviour (M):** cached jobs on agents, then report-back.
@@ -254,11 +255,11 @@ Proxmox users keep more than guests on a node: install media, templates and
 the node's own config. These features use the S3 targets and agents Pylon
 already has, and look after the nodes themselves.
 
-~~**Host cleanup**~~: done (unreleased). Old rotated logs, archived journal
+~~**Host cleanup**~~: done (0.6.0). Old rotated logs, archived journal
 files, task logs and old local vzdump backups, previewed first, by hand or
 daily, on every node through its agent.
 
-### ~~ISO and template library in S3~~ · done (unreleased)
+### ~~ISO and template library in S3~~ · done (0.6.0)
 A **Library** in each S3 target for ISO images and container templates
 (`<prefix>/library/iso/…`, `<prefix>/library/vztmpl/…`, each with a SHA-256
 manifest next to it).
@@ -277,7 +278,7 @@ manifest next to it).
 - VM templates are guests, so S3 backup jobs already cover them; mention that
   in the Library page.
 
-### ~~Host config backup~~ · done (unreleased)
+### ~~Host config backup~~ · done (0.6.0)
 A daily copy of each node's own configuration to S3: `/etc/pve` (guest and
 cluster config, storage.cfg, users and permissions), `/etc/network/interfaces`,
 `/etc/hosts`, `/etc/resolv.conf`, SSH host keys, `/etc/apt` sources and the
@@ -332,7 +333,7 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
   pickers, disks, network), and editing CPU, memory and disks.
 - **Migration and HA (M):** migrate guests between nodes and show HA state
   (most useful once multi-node lands).
-- **Storage and network views (M):** ~~network~~ done (unreleased): bridges,
+- **Storage and network views (M):** ~~network~~ done (0.6.0): bridges,
   NICs and VLANs with connected guests and their IPs, plus adding and editing
   bridges and VLANs. Still to do: a storage view with content, and network
   follow-ups (bonds, SDN zones and VNets, firewall rules).
@@ -342,7 +343,7 @@ These move Pylon closer to replacing day-to-day use of the stock UI.
 - **Audit to syslog (S):** also send entries to the journal/syslog so they
   can be shipped off the node and can't be edited by someone with root on
   it.
-- ~~**Named accounts, root kept off custom domains**~~: done (unreleased).
+- ~~**Named accounts, root kept off custom domains**~~: done (0.4.0).
   Next: require two-factor sign-in for accounts used on a custom domain,
   and a group-based option (roles on a Proxmox group instead of each user).
 - **Prometheus metrics (S):** backup age, size, duration and failures per
